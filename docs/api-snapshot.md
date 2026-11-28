@@ -209,6 +209,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub kind_of_rule: Vec<Option<u16>>,
 - src/lib.rs: pub bad_kind: u16,
 - src/lib.rs: pub trivia_kind: Option<u16>,
+- src/lib.rs: pub bracket_pairs: Vec<(u16, u16)>,
 - src/lib.rs: pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
 - src/lib.rs: pub fn feed(&self, scanner: &Scanner, source: &str) -> Vec<(u16, Range<u32>)> {
 
