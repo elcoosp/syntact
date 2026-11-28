@@ -100,6 +100,7 @@ fn spine(tree: &GreenNode, source: &str, grammar: &Grammar, lowered: &Lowered) -
         out: &mut String,
         grammar: &Grammar,
         lowered: &Lowered,
+        start: u32,
     ) {
         // Rule nodes print by rule name; token-kind nodes (operator
         // applications, node-wrapped leaves) print by token name.
@@ -107,11 +108,14 @@ fn spine(tree: &GreenNode, source: &str, grammar: &Grammar, lowered: &Lowered) -
             .or_else(|| token_name(node.kind, grammar, lowered));
         let Some(label) = label else {
             // Unnamed wrapper (the implicit root): descend without
-            // printing.
+            // printing. Leaves carry no position, so the child offsets
+            // derive from the running cursor.
+            let mut cursor = start;
             for child in &node.children {
                 if let GreenChild::Node(sub) = child {
-                    walk(sub, source, out, grammar, lowered);
+                    walk(sub, source, out, grammar, lowered, cursor);
                 }
+                cursor = cursor.saturating_add(child.text_len());
             }
             return;
         };
@@ -120,30 +124,34 @@ fn spine(tree: &GreenNode, source: &str, grammar: &Grammar, lowered: &Lowered) -
         }
         out.push('(');
         out.push_str(&label);
+        let mut cursor = start;
         for child in &node.children {
             match child {
                 GreenChild::Node(sub) => {
                     if !out.ends_with('(') {
                         out.push(' ');
                     }
-                    walk(sub, source, out, grammar, lowered);
+                    walk(sub, source, out, grammar, lowered, cursor);
                 }
-                GreenChild::Token { kind, range } => {
+                GreenChild::Token { kind, text_len } => {
                     let name = token_name(*kind, grammar, lowered).expect("mapped token");
                     if name == "ws" {
+                        cursor = cursor.saturating_add(*text_len);
                         continue;
                     }
                     if !out.ends_with('(') {
                         out.push(' ');
                     }
-                    out.push_str(&text_of(range, source));
+                    let end = cursor.saturating_add(*text_len);
+                    out.push_str(&text_of(&(cursor..end), source));
                 }
             }
+            cursor = cursor.saturating_add(child.text_len());
         }
         out.push(')');
     }
     let mut out = String::new();
-    walk(tree, source, &mut out, grammar, lowered);
+    walk(tree, source, &mut out, grammar, lowered, 0);
     out
 }
 
