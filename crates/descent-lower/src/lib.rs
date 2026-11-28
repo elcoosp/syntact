@@ -76,7 +76,7 @@ use std::ops::Range;
 use descent::{Desc, InfixDesc, Pat, PrattDesc, RuleDesc, UnaryDesc};
 use gir_analysis::first_follow::first_of;
 use gir_analysis::{FirstSet, FirstSets, FollowSets};
-use gir_ir::{Element, Grammar, RuleId, TokenId};
+use gir_ir::{Element, Grammar, RuleId, TokenId, TokenPattern};
 use lexgen::{Lexeme, Scanner};
 
 /// The JSON parity fixture (issue 043): the reference pack's language
@@ -244,6 +244,13 @@ pub struct Lowered {
     /// The trivia token's kind, when the grammar declares one; the
     /// tree builder interleaves trivia leaves under this kind.
     pub trivia_kind: Option<u16>,
+    /// The grammar's block families as `(opener kind, closer kind)`
+    /// pairs — the bracket-literal token pairs (`{}`/`[]`/`()` in
+    /// that fixed family order) the §7.7 balanced-block fast path
+    /// relexes as one unit. Empty when the grammar declares no
+    /// bracket literals; a family enters the list only when both of
+    /// its sides are declared.
+    pub bracket_pairs: Vec<(u16, u16)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -325,11 +332,35 @@ pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
 
     Ok(Lowered {
         desc,
+        bracket_pairs: bracket_pairs(grammar, &kind_of_token),
         kind_of_token,
         kind_of_rule,
         bad_kind,
         trivia_kind,
     })
+}
+
+/// The grammar's block families: for each fixed bracket family
+/// (`{}`/`[]`/`()`), the `(opener kind, closer kind)` pair when both
+/// sides are declared as literal tokens. Token ids are dense in
+/// declaration order, so `kind_of_token[token index]` is the token's
+/// generated kind.
+fn bracket_pairs(grammar: &Grammar, kind_of_token: &[u16]) -> Vec<(u16, u16)> {
+    const FAMILIES: [(&str, &str); 3] = [("{", "}"), ("[", "]"), ("(", ")")];
+    let kind_of = |text: &str| {
+        grammar
+            .tokens
+            .iter()
+            .enumerate()
+            .find_map(|(idx, token)| match &token.pattern {
+                TokenPattern::Lit { text: lit } if lit == text => kind_of_token.get(idx).copied(),
+                _ => None,
+            })
+    };
+    FAMILIES
+        .iter()
+        .filter_map(|(open, close)| kind_of(open).zip(kind_of(close)))
+        .collect()
 }
 
 /// The assigned kind maps plus the sentinel positions.
