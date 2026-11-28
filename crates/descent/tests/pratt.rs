@@ -178,34 +178,45 @@ fn expr_value(source: &str) -> i64 {
         GreenChild::Node(sub) => sub.clone(),
         GreenChild::Token { .. } => panic!("expression document"),
     };
-    eval(&expr, source)
+    eval(&expr, source, 0)
 }
 
-/// Evaluate a parse tree with the test-local semantics.
-fn eval(node: &GreenNode, source: &str) -> i64 {
-    let kids: Vec<&GreenChild> = node.children.iter().collect();
+/// Evaluate a parse tree with the test-local semantics. `start` is the
+/// node's absolute offset — token leaves carry no position, so every
+/// operand's span derives from the running cursor.
+fn eval(node: &GreenNode, source: &str, start: u32) -> i64 {
+    let kids: Vec<(&GreenChild, std::ops::Range<u32>)> = {
+        let mut cursor = start;
+        node.children
+            .iter()
+            .map(|child| {
+                let begin = cursor;
+                cursor = cursor.saturating_add(child.text_len());
+                (child, begin..cursor)
+            })
+            .collect()
+    };
     // Operand value: a node, or the INT token (leading trivia tokens may
     // precede it inside the node — skip them).
     let value = |idx: usize| -> i64 {
-        match &kids[idx] {
-            GreenChild::Token { kind, range } if *kind == INT => source
-                [range.start as usize..range.end as usize]
+        match kids[idx].0 {
+            GreenChild::Token { kind, .. } if *kind == INT => source
+                [kids[idx].1.start as usize..kids[idx].1.end as usize]
                 .parse()
                 .expect("int literal"),
             GreenChild::Token { .. } => panic!("operand token must be INT"),
-            GreenChild::Node(sub) => eval(sub, source),
+            GreenChild::Node(sub) => eval(sub, source, kids[idx].1.start),
         }
     };
     let ops: Vec<i64> = (0..kids.len())
-        .filter(|i| !matches!(kids[*i], GreenChild::Token { .. }))
+        .filter(|i| !matches!(kids[*i].0, GreenChild::Token { .. }))
         .map(value)
         .collect();
-    let _ = &kids;
     match node.kind {
         NUM => (0..kids.len())
-            .find_map(|i| match kids[i] {
-                GreenChild::Token { kind, range } if *kind == INT => Some(
-                    source[range.start as usize..range.end as usize]
+            .find_map(|i| match kids[i].0 {
+                GreenChild::Token { kind, .. } if *kind == INT => Some(
+                    source[kids[i].1.start as usize..kids[i].1.end as usize]
                         .parse::<i64>()
                         .expect("int literal"),
                 ),
@@ -408,7 +419,7 @@ fn pratt_agrees_with_shunting_yard_brute_force() {
             GreenChild::Token { .. } => panic!("expression document"),
         };
         assert_eq!(
-            eval(&expr, &source),
+            eval(&expr, &source, 0),
             shunting_yard(&toks),
             "differential on {source:?}"
         );
