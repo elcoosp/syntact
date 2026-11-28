@@ -13,7 +13,8 @@
 //! One file per concern, matching the packs-json API shape (issue 019):
 //!
 //! - `Cargo.toml` — `forbid(unsafe_code)`, `missing_docs`, `clippy::pedantic`
-//!   clean; depends on `runtime-core` + `lexgen` (never a second lexer).
+//!   clean; depends on `runtime-core` + `lexgen` + `incremental` (never a
+//!   second lexer, no second reuse engine).
 //! - `src/lib.rs` — `parse`/`parse_events`/`green_tree` (the packs-json shape).
 //! - `src/kinds.rs` — one `pub const` per generated kind (declaration order).
 //! - `src/scanner.rs` — the lexgen DFA serialized as Rust literals, rebuilt
@@ -21,6 +22,10 @@
 //! - `src/parser.rs` — one `fn pat_<n>` per pattern node + `fn rule_<id>`
 //!   per node rule, each mirroring `descent::Engine::pat`/`rule` exactly,
 //!   plus the `Lowered::feed` kind-remap/trivia bridge reproduced in code.
+//! - `src/incremental.rs` — the §7.7 reuse seam: `incremental_edit` /
+//!   `incremental_edit_with_brackets` wired over the crate's own
+//!   `scanner::feed` stream (closes issue 045's named gap — the emitted
+//!   parser is no longer full-parse only).
 //!
 //! ## Determinism (ADR-013)
 //!
@@ -93,7 +98,7 @@ pub struct EmittedCrate {
     /// The grammar version (for the banner).
     pub grammar_version: String,
     /// The files, in dependency order: Cargo.toml, src/lib.rs,
-    /// src/kinds.rs, src/scanner.rs, src/parser.rs.
+    /// src/kinds.rs, src/scanner.rs, src/parser.rs, src/incremental.rs.
     pub files: Vec<EmittedFile>,
 }
 
@@ -141,6 +146,10 @@ pub fn emit_crate(
         EmittedFile {
             path: "src/parser.rs".to_owned(),
             contents: parser_contents,
+        },
+        EmittedFile {
+            path: "src/incremental.rs".to_owned(),
+            contents: incremental_rs(lowered, grammar_name, grammar_version),
         },
     ];
     Ok(EmittedCrate {
@@ -190,6 +199,7 @@ fn cargo_toml(grammar_name: &str, grammar_version: &str) -> String {
     // `target/codegen/<name>/` (issue 045).
     s.push_str("[workspace]\n\n");
     s.push_str("[dependencies]\n");
+    s.push_str("incremental = { path = \"../../../crates/incremental\" }\n");
     s.push_str("lexgen = { path = \"../../../crates/lexgen\" }\n");
     s.push_str("runtime-core = { path = \"../../../crates/runtime-core\" }\n\n");
     s.push_str("[lints.rust]\n");
@@ -235,11 +245,17 @@ fn lib_rs(grammar_name: &str, grammar_version: &str, lowered: &Lowered) -> Strin
     s.push_str("//! - [`parse`] — the green tree (lossless on any input).\n");
     s.push_str("//! - [`parse_events`] — the raw event stream + token ranges + error count.\n");
     s.push_str("//! - [`green_tree`] — wrap a run in the implicit root + drive the tree.\n");
+    s.push_str("//! - [`incremental_edit`] — the §7.7 reuse engine over this crate's own\n");
+    s.push_str("//!   token stream (margin-window fast path).\n");
+    s.push_str("//! - [`incremental_edit_with_brackets`] — plus the §7.7 balanced-block\n");
+    s.push_str("//!   fast path over the grammar's [`BRACKET_PAIRS`] block families.\n");
     s.push_str("\n#![forbid(unsafe_code)]\n");
     s.push_str("#![warn(missing_docs)]\n\n");
     s.push_str("pub mod kinds;\n");
     s.push_str("pub mod parser;\n");
     s.push_str("pub mod scanner;\n");
+    s.push_str("pub mod incremental;\n");
+    s.push_str("\npub use incremental::{FeedLexer, BRACKET_PAIRS, incremental_edit, incremental_edit_with_brackets};\n");
     s.push_str("\nuse std::sync::Arc;\n");
     s.push_str("\nuse runtime_core::events::{self, Event};\n");
     s.push_str("use runtime_core::input::Source;\n");
@@ -500,6 +516,88 @@ fn scanner_rs(
     );
     s.push_str("        Lexeme::Token { trivia: true, .. } => None,\n");
     s.push_str("    }).collect()\n");
+    s.push_str("}\n");
+    s
+}
+
+/// The `src/incremental.rs`: the §7.7 reuse seam wired over the crate's
+/// own clean-feed token stream (issue 045's named gap — the emitted
+/// parser is no longer full-parse only). `incremental_edit` runs the
+/// margin-window fast path; `incremental_edit_with_brackets` enables
+/// the §7.7 balanced-block accelerator over the grammar's bracket-pair
+/// block families (from [`Lowered::bracket_pairs`]). Both guarantee the
+/// §7.7 equivalence: the outcome equals a full lex of the new source.
+fn incremental_rs(lowered: &Lowered, grammar_name: &str, grammar_version: &str) -> String {
+    let banner = banner(grammar_name, grammar_version);
+    let mut s = String::new();
+    s.push_str(&banner);
+    s.push_str("//! Generated incremental seam (roadmap §7.7): the reuse engine wired\n");
+    s.push_str("//! over this crate's clean-feed token stream ([`scanner::feed`] —\n");
+    s.push_str("//! trivia dropped, unmatched characters riding the bad sentinel, the\n");
+    s.push_str("//! exact contract the engine expects). [`incremental_edit`] runs the\n");
+    s.push_str("//! margin-window fast path; [`incremental_edit_with_brackets`] adds\n");
+    s.push_str("//! the §7.7 balanced-block accelerator over the grammar's\n");
+    s.push_str("//! [`BRACKET_PAIRS`] block families. Both paths guarantee the §7.7\n");
+    s.push_str("//! correctness gate: the outcome equals a full lex of the new source\n");
+    s.push_str("//! for every edit — the fast path is a pure accelerator.\n\n");
+    s.push_str("use std::ops::Range;\n\n");
+    // `::incremental` (not `incremental`): the crate root declares a
+    // `pub mod incremental;` of the same name, which would make the bare
+    // path ambiguous between the extern crate and the module.
+    s.push_str("use ::incremental::{Edit, Engine, Lexer, Outcome};\n\n");
+    // The block families, emitted as literal kind pairs (declaration
+    // order; empty when the grammar declares no bracket literals).
+    s.push_str("/// The block families the balanced-block fast path may relex as one\n");
+    s.push_str("/// unit: `(opener kind, closer kind)` pairs from the grammar's\n");
+    s.push_str("/// bracket literals — `{}`/`[]`/`()` in that fixed family order.\n");
+    s.push_str("/// Empty when the grammar declares no bracket literals.\n");
+    let pairs: Vec<String> = lowered
+        .bracket_pairs
+        .iter()
+        .map(|(open, close)| format!("({open}, {close})"))
+        .collect();
+    let _ = writeln!(
+        s,
+        "pub const BRACKET_PAIRS: &[(u16, u16)] = &[{}];\n",
+        pairs.join(", ")
+    );
+    s.push_str("/// The lexer adapter: this crate's [`scanner::feed`] bridge is the\n");
+    s.push_str("/// token oracle (the same side table `parse_events` returns, so the\n");
+    s.push_str("/// reuse engine, the tree, and the event stream all read one\n");
+    s.push_str("/// tokenization).\n");
+    s.push_str("pub struct FeedLexer;\n\n");
+    s.push_str("impl Lexer for FeedLexer {\n");
+    s.push_str("    fn lex(&self, source: &str) -> Vec<(u16, Range<u32>)> {\n");
+    s.push_str("        crate::scanner::feed(source)\n");
+    s.push_str("    }\n");
+    s.push_str("}\n\n");
+    s.push_str("/// Reparse after `edit`: shift the edit against `old_tokens`, relex\n");
+    s.push_str("/// only the damaged margin window (fast path), fall back to a full\n");
+    s.push_str("/// relex when a safety predicate rejects. The §7.7 equivalence holds\n");
+    s.push_str("/// for every input: the outcome equals [`scanner::feed`] of the new\n");
+    s.push_str("/// source.\n");
+    s.push_str("#[must_use]\n");
+    s.push_str("pub fn incremental_edit(\n");
+    s.push_str("    old_source: &str,\n");
+    s.push_str("    old_tokens: &[(u16, Range<u32>)],\n");
+    s.push_str("    edit: Edit,\n");
+    s.push_str(") -> Outcome {\n");
+    s.push_str("    Engine { lexer: &FeedLexer }.incremental_edit(old_source, old_tokens, edit)\n");
+    s.push_str("}\n\n");
+    s.push_str("/// Reparse after `edit` with the §7.7 fast path 2 enabled over\n");
+    s.push_str("/// [`BRACKET_PAIRS`]: multi-token damage inside one bracket-balanced\n");
+    s.push_str("/// block relexes only that block and splices the rest of the stream.\n");
+    s.push_str("/// Every rejection falls through to the full relex — the result still\n");
+    s.push_str("/// equals [`scanner::feed`] of the new source.\n");
+    s.push_str("#[must_use]\n");
+    s.push_str("pub fn incremental_edit_with_brackets(\n");
+    s.push_str("    old_source: &str,\n");
+    s.push_str("    old_tokens: &[(u16, Range<u32>)],\n");
+    s.push_str("    edit: Edit,\n");
+    s.push_str(") -> Outcome {\n");
+    s.push_str(
+        "    Engine { lexer: &FeedLexer }.incremental_edit_with_brackets(old_source, old_tokens, edit, BRACKET_PAIRS)\n",
+    );
     s.push_str("}\n");
     s
 }
@@ -1326,6 +1424,33 @@ mod tests {
         assert!(toml.contains("pedantic = { level = \"warn\""));
         assert!(toml.contains("runtime-core"));
         assert!(toml.contains("lexgen"));
+        assert!(toml.contains("incremental"));
+    }
+
+    #[test]
+    fn emitted_incremental_seam_pins_the_block_families() {
+        // Issue 045's named gap, closed: the emitted crate ships the §7.7
+        // reuse seam (not full-parse only), with the bracket-pair block
+        // families from `Lowered::bracket_pairs` emitted as literals.
+        let (lowered, scanner) = json_fixture();
+        let c = emit_crate(&lowered, &scanner, "json", "1.0.0").expect("emits");
+        let incremental = c
+            .file("src/incremental.rs")
+            .expect("incremental.rs emitted");
+        assert!(
+            incremental.contains("pub const BRACKET_PAIRS: &[(u16, u16)] = &[(5, 6), (7, 8)];"),
+            "json fixture block families: braces (5, 6) then brackets (7, 8); got: {}",
+            incremental
+                .lines()
+                .find(|l| l.contains("BRACKET_PAIRS"))
+                .unwrap_or("<missing>")
+        );
+        assert!(incremental.contains("impl Lexer for FeedLexer"));
+        assert!(incremental.contains("pub fn incremental_edit("));
+        assert!(incremental.contains("pub fn incremental_edit_with_brackets("));
+        assert!(incremental.contains("crate::scanner::feed(source)"));
+        let lib = c.file("src/lib.rs").expect("lib.rs emitted");
+        assert!(lib.contains("pub mod incremental;"));
     }
 
     #[test]
