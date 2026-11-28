@@ -331,3 +331,19 @@ fn recovery_always_makes_progress_on_garbage() {
         reference::ROOT_KIND
     ));
 }
+
+#[test]
+fn json_fixture_bracket_pairs_pin_the_block_families() {
+    // Roadmap §7.7 balanced-block fast path inputs: the lowering
+    // extracts the grammar's bracket-literal families as
+    // `(opener kind, closer kind)` pairs in fixed family order
+    // (braces, brackets, parens), so the generated crate's reuse seam
+    // can relex one block as a unit without re-deriving the kinds.
+    let (_, lowered) = lowered();
+    let kind_of = |idx: u16| lowered.kind_of_token[usize::from(idx)];
+    assert_eq!(
+        lowered.bracket_pairs,
+        vec![(kind_of(2), kind_of(3)), (kind_of(4), kind_of(5))],
+        "json fixture: braces then brackets (tokens 2-5 in declaration order)"
+    );
+}
