@@ -6,6 +6,49 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The bench budget report — §9.1 row 4 / §10.1 / §10.2
+
+- **cli**: [`bench`] — the §9.1 budget report command, the fourth row of
+  the plan's CLI list and its still-missing deliverable: per-document
+  full-parse and events→green tree-build medians (median of `--iters`
+  timed runs, default 20) judged against the §10.1 budget rows the
+  pack-registry seam can actually measure — full parse ≤6 ns/B on JSON
+  and tree build ≤4 ns/node — plus the losslessness sanity gate
+  (§3.3). Budgets are judged only in release builds (the §10.1 numbers
+  are x86-64 release budgets; debug rows report `pass: null`). The
+  §10.2 report artifact: `--save-baseline <DIR>` writes
+  `bench-report.json`, `--baseline <FILE>` reloads one and prints
+  per-document deltas. `.gir` grammars are a named refusal (budgets are
+  per-pack numbers; generated crates bench through `cargo bench -p
+  bench`). The §10.1 lexing row (≤2.5 ns/B) is NOT wired —
+  `parse_events` folds lexing into event construction, so the row stays
+  with the bench crate's phase attribution rather than shipping a
+  mislabeled number. Suite: `crates/bench/benches/cli_bench.rs`
+  (`cargo bench -p bench --bench cli_bench`); example
+  `crates/cli/examples/bench_report.rs`; tests
+  `crates/cli/tests/bench.rs`; API snapshot regenerated for
+  `cli::bench` + `Command::Bench`.
+
+### The fuzz invariant harness — §9.1 row 8 / §11.1.5 a–d
+
+- **cli**: [`fuzz`] — the §9.1 `fuzz` command, the eighth row of the
+  plan's CLI list and its still-missing deliverable: the §11.1.5
+  invariants run deterministically over mutated seed documents through
+  any registered pack — safety/panic-freedom (catch_unwind accounting),
+  lexer determinism (two `parse_events` runs agree), incremental
+  equivalence (the mutation rides [`incremental::Edit`]; the engine's
+  spliced token stream must equal a fresh lex — the engine's contract),
+  losslessness (`render(parse(x)) == x`, error regions included),
+  recovery determinism (two parses, deep-equal trees). Fixed-seed
+  xorshift: same seed → same mutants → same report; std-only, no
+  nightly cargo-fuzz dependency, runnable under `cargo test
+  --workspace`. Violations exit FAIL with seed/case provenance;
+  `.gir` grammars are a named refusal (matching `bench`). Suite:
+  `crates/bench/benches/cli_fuzz.rs` (`cargo bench -p bench --bench
+  cli_fuzz`); example `crates/cli/examples/fuzz_smoke.rs`; tests
+  `crates/cli/tests/fuzz.rs`; API snapshot regenerated for `cli::fuzz`
+  + `Command::Fuzz`.
+
 ### Generated incremental reuse — issue 045's parse_state gap / §7.7
 
 - **codegen-rust / generated-json**: the emitted parser crate ships the
