@@ -12,9 +12,10 @@ generation chases the ceiling, not the floor (the OXC lesson, §2).
 One file per concern, matching the packs-json API shape (issue 019):
 
 - `Cargo.toml` — `forbid(unsafe_code)`, `missing_docs`, `clippy::pedantic`
-  clean; depends on `runtime-core` (events/trees) and `lexgen` (scanner).
-  The emitted crate reuses the substrates — it never forks a second lexer
-  engine or a second tree builder.
+  clean; depends on `runtime-core` (events/trees), `lexgen` (scanner), and
+  `incremental` (the reuse engine). The emitted crate reuses the
+  substrates — it never forks a second lexer engine, tree builder, or
+  reuse engine.
 - `src/lib.rs` — `parse` / `parse_events` / `green_tree` (the packs-json
   shape), the root-kind constant, the diagnostics side table.
 - `src/kinds.rs` — one `pub const` per generated kind (declaration order).
@@ -29,6 +30,13 @@ One file per concern, matching the packs-json API shape (issue 019):
   start/finish events, `Rule`→call, `Expr`→generated Pratt climb,
   `Peek`/`PeekSet`→lookahead guards. Sync-set recovery glue and ERROR
   nodes are byte-identical in behavior to `descent::engine`.
+- `src/incremental.rs` — the §7.7 reuse seam wired over the crate's own
+  `scanner::feed` stream: `incremental_edit` (margin-window fast path)
+  and `incremental_edit_with_brackets` (the balanced-block accelerator
+  over the grammar's `BRACKET_PAIRS` block families). Both guarantee the
+  §7.7 equivalence — the outcome equals a full lex of the new source —
+  so the emitted parser is no longer full-parse only (issue 045's named
+  gap, closed).
 
 ## Determinism (ADR-013)
 
