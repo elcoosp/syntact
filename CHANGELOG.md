@@ -6,6 +6,55 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The green-tree interning dedup — §7.6 interning bullet / ADR-004 / issue 008
+
+- **runtime-core**: [`NodeCache`] — the §7.6 whole-node hash-consing the
+  plan names and issue 008's outcome already claimed: equal-content
+  subtrees now intern to ONE `Arc<GreenNode>` (the structural-sharing
+  substrate rowan measures at ~17% fewer allocations on repetitive
+  files). The substrate is position-independence: token leaves carry
+  `kind` + `text_len` (no absolute `Range`), and every byte range is
+  derived top-down — `render`/`render_from`, `token_ranges`/
+  `token_ranges_from`, the view cursor and visitor, the diff walk, the
+  query index, the LSP outline, the typed views, and every pack's shape
+  assertions now compute offsets from a running cursor. The cache is
+  two-phase with zero heap on the probe path: a shape's first occurrence
+  inserts a `Seen` marker, the second promotes it to an armed canonical
+  (one retained content box), later occurrences byte-verify against it —
+  unique shapes never pay a byte of retention (the dhat budget gates
+  stay green), repetitive shapes converge on one `Arc`. Keys are fixed-
+  size `Copy` signatures with precomputed digests (a collision can only
+  miss, never merge), the >3-children cutoff is rowan's measured
+  trade-off, and the builder consumes the cache through the unchanged
+  `with_source` signature. The root interns at `finish`, so the trivia
+  tail + EOF participate in its key. Stats (`CacheStats`,
+  `NodeCache::stats`) are the observability seam. Caches are
+  single-parse and `!Sync` by design (as the descent engine and pack
+  reference parsers already document); one cache MAY be shared across
+  parses of equal content — `tree/build_shared_cache` guards the
+  amortization. Suite: `crates/bench/benches/interning.rs`
+  (`cargo bench -p bench --bench interning`); example
+  `crates/runtime-core/examples/interning.rs`; tests
+  `crates/runtime-core/tests/tree_interning.rs`; API snapshot
+  regenerated for `tree`.
+
+### The rowan-compatible view — §7.6 layout bullet tail
+
+- **runtime-core**: [`rowan`] (crate feature `rowan`) — the §7.6
+  "ThinArc-based rowan-compatible view ... for ecosystem
+  compatibility", previously absent from the tree entirely:
+  `to_rowan(&GreenNode, &Source)` converts our interned green tree into
+  a rowan `GreenNode` — rowan's ThinArc (header + contiguous child
+  slice) representation. Kinds map by raw u16 (sentinels verbatim),
+  token text is sliced at derived per-occurrence offsets (interned
+  subtrees convert correctly at every occurrence), and trivia leaves
+  are ordinary rowan tokens. ADR-012 thin-wrapper posture: the kernel
+  stays rowan-free; the opt-in feature is the only meeting point.
+  Suite: `crates/bench/benches/rowan_view.rs`
+  (`cargo bench -p bench --bench rowan_view`); example
+  `crates/runtime-core/examples/rowan_view.rs` (`--features rowan`);
+  tests `crates/runtime-core/tests/rowan_view.rs` (`--features rowan`).
+
 ### The bench budget report — §9.1 row 4 / §10.1 / §10.2
 
 - **cli**: [`bench`] — the §9.1 budget report command, the fourth row of
