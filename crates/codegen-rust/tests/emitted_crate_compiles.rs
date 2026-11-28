@@ -97,6 +97,44 @@ mod parity {
         }
     }
 }
+
+#[cfg(test)]
+mod incremental_seam {
+    // Issue 045's named gap, closed end-to-end on the standalone emitted
+    // crate: the §7.7 reuse seam runs over the crate's own feed, and the
+    // spliced stream equals a full lex of the new source (the equivalence
+    // gate) with the fast paths observable in the stats.
+    use ::incremental::Edit;
+
+    #[test]
+    fn single_token_edit_splices_and_stays_equivalent() {
+        let old = r#"{"name": "syntact", "n": 42}"#;
+        let start = old.find("42").expect("fixture number present");
+        let edit = Edit::replace(start, start + 2, "43");
+        let outcome = crate::incremental_edit(old, &crate::scanner::feed(old), edit.clone());
+        assert_eq!(outcome.stats.fast_path_hits, 1, "margin-window fast path");
+        assert_eq!(
+            outcome.tokens,
+            crate::scanner::feed(&edit.apply(old)),
+            "§7.7 equivalence: spliced stream == full lex of the new source"
+        );
+    }
+
+    #[test]
+    fn block_edit_splices_via_bracket_pairs() {
+        let old = r#"{"a": [1, 2], "b": 3}"#;
+        let start = old.find("[1, 2]").expect("fixture array present");
+        // `1, 2` → `9`: three damaged tokens, contained by the `[...]`
+        // block (boundaries untouched — the predicate's requirement).
+        let edit = Edit::replace(start + 1, start + 5, "9");
+        let outcome =
+            crate::incremental_edit_with_brackets(old, &crate::scanner::feed(old), edit.clone());
+        assert_eq!(outcome.stats.fast_path_hits, 1, "balanced-block fast path");
+        assert_eq!(outcome.tokens, crate::scanner::feed(&edit.apply(old)), "equivalence");
+        // The emitted block families are the JSON grammar's braces + brackets.
+        assert_eq!(crate::BRACKET_PAIRS.len(), 2, "braces and brackets");
+    }
+}
 "##;
     let lib_path = dir.join("src/lib.rs");
     let mut lib = std::fs::read_to_string(&lib_path).expect("read emitted lib.rs");
