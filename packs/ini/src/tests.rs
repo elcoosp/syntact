@@ -49,22 +49,27 @@ fn tree_for(source: &str) -> Arc<GreenNode> {
     crate::parse(source).expect("tree integration never fails structurally")
 }
 
-/// DFS shape of non-trivia tokens (kind, range).
-fn token_shape(tree: &GreenNode) -> Vec<(u16, Range<u32>)> {
-    fn walk(node: &GreenNode, out: &mut Vec<(u16, Range<u32>)>) {
+/// DFS shape of non-trivia tokens (kind, range), anchored at `start` —
+/// the subtree's own absolute offset (0 for the root).
+fn token_shape(tree: &GreenNode, start: u32) -> Vec<(u16, Range<u32>)> {
+    fn walk(node: &GreenNode, out: &mut Vec<(u16, Range<u32>)>, start: u32) {
+        // Leaves carry no position; ranges derive from the running cursor.
+        let mut cursor = start;
         for child in &node.children {
             match child {
-                GreenChild::Node(sub) => walk(sub, out),
-                GreenChild::Token { kind, range } => {
+                GreenChild::Node(sub) => walk(sub, out, cursor),
+                GreenChild::Token { kind, text_len } => {
                     if *kind != tk::WHITESPACE && *kind != tk::COMMENT {
-                        out.push((*kind, range.clone()));
+                        let end = cursor.saturating_add(*text_len);
+                        out.push((*kind, cursor..end));
                     }
                 }
             }
+            cursor = cursor.saturating_add(child.text_len());
         }
     }
     let mut out = Vec::new();
-    walk(tree, &mut out);
+    walk(tree, &mut out, start);
     out
 }
 
@@ -149,8 +154,13 @@ fn node_shapes_nest_correctly() {
             _ => None,
         })
         .expect("section node");
+    // The subtree walk anchors at the section's own absolute start
+    // (recovered with node_span — leaves carry no position).
+    let anchor = runtime_core::view::node_span(&tree, &section)
+        .expect("section span")
+        .start;
     assert_eq!(
-        token_shape(&section),
+        token_shape(&section, anchor),
         vec![(tk::BARE, 1..4), (tk::RBRACKET, 4..5)]
     );
 }
