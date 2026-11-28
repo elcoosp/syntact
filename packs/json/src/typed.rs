@@ -89,15 +89,15 @@ impl<'t> Value<'t> {
                 inner: ValueInner::Node(node),
                 offset: 0,
             },
-            Some(GreenChild::Token { kind, range, .. }) => Self {
+            Some(GreenChild::Token { kind, text_len, .. }) => Self {
                 root,
                 source,
                 inner: ValueInner::Token {
                     kind: *kind,
-                    start: range.start,
-                    end: range.end,
+                    start: 0,
+                    end: *text_len,
                 },
-                offset: range.start,
+                offset: 0,
             },
             None => Self {
                 root,
@@ -162,7 +162,7 @@ impl<'t> Value<'t> {
                 Some(self.source.slice(start..end))
             }
             ValueInner::Node(node) if node.kind == kinds::STRING => {
-                Self::first_token_range(node).map(|r| self.source.slice(r))
+                Self::first_token_range(node, self.offset).map(|r| self.source.slice(r))
             }
             _ => None,
         }
@@ -177,7 +177,7 @@ impl<'t> Value<'t> {
                 Some(self.source.slice(start..end))
             }
             ValueInner::Node(node) if node.kind == kinds::NUMBER => {
-                Self::first_token_range(node).map(|r| self.source.slice(r))
+                Self::first_token_range(node, self.offset).map(|r| self.source.slice(r))
             }
             _ => None,
         }
@@ -205,12 +205,22 @@ impl<'t> Value<'t> {
     }
 
     /// The first non-trivia token leaf's range under `node` (for scalar
-    /// values backed by a node, when the parser wraps them).
-    fn first_token_range(node: &'t GreenNode) -> Option<Range<u32>> {
-        node.children.iter().find_map(|child| match child {
-            GreenChild::Token { kind, range } if *kind != WHITESPACE => Some(range.clone()),
-            GreenChild::Token { .. } | GreenChild::Node(_) => None,
-        })
+    /// values backed by a node, when the parser wraps them). Leaves carry
+    /// no position, so the range derives from `start`, the node's own
+    /// absolute offset.
+    fn first_token_range(node: &'t GreenNode, start: u32) -> Option<Range<u32>> {
+        let mut cursor = start;
+        for child in &node.children {
+            let len = child.text_len();
+            match child {
+                GreenChild::Token { kind, text_len } if *kind != WHITESPACE => {
+                    return Some(cursor..cursor.saturating_add(*text_len));
+                }
+                _ => {}
+            }
+            cursor = cursor.saturating_add(len);
+        }
+        None
     }
 
     /// Build a child value over a green child at a known absolute offset.
@@ -227,15 +237,15 @@ impl<'t> Value<'t> {
                 inner: ValueInner::Node(node),
                 offset,
             },
-            GreenChild::Token { kind, range } => Self {
+            GreenChild::Token { kind, text_len } => Self {
                 root,
                 source,
                 inner: ValueInner::Token {
                     kind: *kind,
-                    start: range.start,
-                    end: range.end,
+                    start: offset,
+                    end: offset.saturating_add(*text_len),
                 },
-                offset: range.start,
+                offset,
             },
         }
     }
@@ -310,9 +320,10 @@ impl<'t> Object<'t> {
         for child in &pair.children {
             let len = child.text_len();
             match child {
-                GreenChild::Token { kind, range } => {
+                GreenChild::Token { kind, text_len } => {
                     if key_range.is_none() && *kind == kinds::STRING {
-                        key_range = Some(range.clone());
+                        let end = value_offset.saturating_add(*text_len);
+                        key_range = Some(value_offset..end);
                         after_key = true;
                     } else if after_key && !is_structural(*kind) && *kind != WHITESPACE {
                         value_child = Some(child);
