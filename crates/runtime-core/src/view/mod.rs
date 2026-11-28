@@ -93,6 +93,10 @@ struct Frame<'t> {
     /// True once the `Leave` for this node has been queued (the last child
     /// finished). Keeps `next` monotonic without a second scan.
     done: bool,
+    /// The absolute offset where the next unvisited child begins — token
+    /// leaves carry no position, so every leaf range is derived from this
+    /// running cursor (descendants inherit it at descent time).
+    child_cursor: u32,
 }
 
 /// A pending action extracted from the top frame via a shared borrow, so
@@ -104,15 +108,18 @@ enum Action<'t> {
         kind: crate::TokenKind,
         range: Range<u32>,
     },
-    /// A child interior node to descend into.
-    Descend(&'t GreenNode),
+    /// A child interior node to descend into, with its absolute start and
+    /// text length (the parent advances its cursor by the length once the
+    /// subtree is pushed).
+    Descend(&'t GreenNode, u32, u32),
     /// The top frame is out of children; queue its Leave for the next loop.
     FinishFrame,
 }
 
 impl<'t> GreenCursor<'t> {
     /// Start a cursor at the root. The first [`next_event`](Self::next_event)
-    /// yields [`WalkEvent::Enter`] for `root`.
+    /// yields [`WalkEvent::Enter`] for `root`, anchored at offset 0 (the
+    /// root shape [`crate::tree::TreeBuilder`] produces).
     #[must_use]
     pub fn new(root: &'t Arc<GreenNode>) -> Self {
         Self {
@@ -120,6 +127,7 @@ impl<'t> GreenCursor<'t> {
                 node: root,
                 next: usize::MAX,
                 done: false,
+                child_cursor: 0,
             }],
         }
     }
@@ -128,7 +136,8 @@ impl<'t> GreenCursor<'t> {
     ///
     /// The walk is a flat DFS: `Enter(root)`, then each child in order
     /// (descending into interior nodes, emitting `Token` for leaves), then
-    /// `Leave(root)`.
+    /// `Leave(root)`. Token ranges are derived from the running cursor —
+    /// an interned subtree reports each occurrence's own offsets.
     #[must_use]
     pub fn next_event(&mut self) -> Option<WalkEvent<'t>> {
         loop {
@@ -158,27 +167,40 @@ impl<'t> GreenCursor<'t> {
                 let top = self.stack.last()?;
                 match top.node.children.get(top.next) {
                     None => Action::FinishFrame,
-                    Some(GreenChild::Token { kind, range }) => Action::Token {
-                        kind: *kind,
-                        range: range.clone(),
-                    },
-                    Some(GreenChild::Node(node)) => Action::Descend(node.as_ref()),
+                    Some(GreenChild::Token { kind, text_len }) => {
+                        let start = top.child_cursor;
+                        let end = start.saturating_add(*text_len);
+                        Action::Token {
+                            kind: *kind,
+                            range: start..end,
+                        }
+                    }
+                    Some(GreenChild::Node(node)) => {
+                        let start = top.child_cursor;
+                        let len = node.text_len;
+                        Action::Descend(node.as_ref(), start, len)
+                    }
                 }
             };
             match action {
                 Action::Token { kind, range } => {
-                    self.stack.last_mut()?.next += 1;
+                    let frame = self.stack.last_mut()?;
+                    frame.next += 1;
+                    frame.child_cursor = range.end;
                     return Some(WalkEvent::Token { kind, range });
                 }
                 Action::FinishFrame => {
                     self.stack.last_mut()?.done = true;
                 }
-                Action::Descend(node) => {
-                    self.stack.last_mut()?.next += 1;
+                Action::Descend(node, start, len) => {
+                    let frame = self.stack.last_mut()?;
+                    frame.next += 1;
+                    frame.child_cursor = frame.child_cursor.saturating_add(len);
                     self.stack.push(Frame {
                         node,
                         next: usize::MAX,
                         done: false,
+                        child_cursor: start,
                     });
                 }
             }
@@ -296,7 +318,8 @@ mod view_tests {
     use std::sync::Arc;
 
     /// Build a small tree by hand for traversal assertions:
-    /// `root(0) { node(1) { tok(10, 0..2) } tok(20, 2..3) }`.
+    /// `root(0) { node(1) { tok(10, 0..2) } tok(20, 2..3) }` (leaves carry
+    /// `text_len`; the ranges above are the derived positions).
     fn sample() -> Arc<GreenNode> {
         let inner = Arc::new(GreenNode {
             kind: 1,
@@ -304,7 +327,7 @@ mod view_tests {
             has_error: false,
             children: vec![GreenChild::Token {
                 kind: 10,
-                range: 0..2,
+                text_len: 2,
             }],
         });
         Arc::new(GreenNode {
@@ -315,7 +338,7 @@ mod view_tests {
                 GreenChild::Node(inner),
                 GreenChild::Token {
                     kind: 20,
-                    range: 2..3,
+                    text_len: 1,
                 },
             ],
         })
@@ -380,14 +403,17 @@ mod view_tests {
             has_error: false,
             children: vec![GreenChild::Token {
                 kind: 5,
-                range: 0..4,
+                text_len: 4,
             }],
         });
         let events: Vec<WalkEvent> = walk(&root).collect();
         // Enter(root) Token(5) Leave(root)
         assert_eq!(events.len(), 3);
         assert!(matches!(events[0], WalkEvent::Enter(n) if n.kind == 0));
-        assert!(matches!(events[1], WalkEvent::Token { kind: 5, .. }));
+        assert!(
+            matches!(&events[1], WalkEvent::Token { kind: 5, range } if *range == (0..4)),
+            "leaf range is derived from the running cursor"
+        );
         assert!(matches!(events[2], WalkEvent::Leave(n) if n.kind == 0));
     }
 
@@ -439,7 +465,7 @@ mod view_tests {
             has_error: false,
             children: vec![GreenChild::Token {
                 kind: 9,
-                range: 0..1,
+                text_len: 1,
             }],
         });
         let a = Arc::new(GreenNode {
@@ -450,7 +476,7 @@ mod view_tests {
                 GreenChild::Node(leaf_b),
                 GreenChild::Token {
                     kind: 8,
-                    range: 1..2,
+                    text_len: 1,
                 },
             ],
         });
@@ -462,7 +488,7 @@ mod view_tests {
                 GreenChild::Node(a),
                 GreenChild::Token {
                     kind: 7,
-                    range: 2..3,
+                    text_len: 1,
                 },
             ],
         });
