@@ -59,6 +59,22 @@ fn generated_json(c: &mut Criterion) {
         c.bench_function(&format!("generated/reference/tree/{name}"), |b| {
             b.iter(|| packs_json::parse(&source).expect("reference parses"));
         });
+        // The §7.7 reuse seam on the generated crate (issue 045's gap,
+        // closed): the margin-window fast path against the full relex it
+        // replaces, on the same single-token edit (a byte inside the
+        // first string token — one damaged token, so the margin-window
+        // predicate accepts). Equivalence is gated in
+        // `crates/generated-json/tests/incremental_reuse.rs`; these
+        // benches measure what the splice saves over relexing.
+        let start = source.find('"').expect("fixture has a string") + 1;
+        let edit = incremental::Edit::replace(start, start + 1, "z");
+        let old_tokens = generated_json::scanner::feed(&source);
+        c.bench_function(&format!("generated/incremental/margin/{name}"), |b| {
+            b.iter(|| generated_json::incremental_edit(&source, &old_tokens, edit.clone()));
+        });
+        c.bench_function(&format!("generated/incremental/full_relex/{name}"), |b| {
+            b.iter(|| generated_json::scanner::feed(&source));
+        });
     }
 }
 
