@@ -54,7 +54,7 @@ fn root_with(shared_leaf: &StdArc<GreenNode>, token: (u16, u32, u32)) -> Arc<Gre
             GreenChild::Node(StdArc::clone(shared_leaf)),
             GreenChild::Token {
                 kind: token.0,
-                range: token.1..token.2,
+                text_len: token.2 - token.1,
             },
         ],
     })
@@ -70,7 +70,7 @@ fn bytes_of(node: &GreenNode) -> u32 {
     for child in &node.children {
         match child {
             GreenChild::Node(inner) => total += inner.text_len,
-            GreenChild::Token { range, .. } => total += range.end - range.start,
+            GreenChild::Token { text_len, .. } => total += *text_len,
         }
     }
     total
