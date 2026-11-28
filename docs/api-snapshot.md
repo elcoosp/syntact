@@ -1378,6 +1378,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod partial;
 - src/lib.rs: pub mod persistent;
 - src/lib.rs: pub mod query;
+- src/lib.rs: pub mod rowan;
 - src/lib.rs: pub mod sink;
 - src/lib.rs: pub mod tree;
 - src/lib.rs: pub mod view;
@@ -1454,6 +1455,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/query.rs: pub struct ScopeTree {
 - src/query.rs: pub scopes: Vec<Scope>,
 - src/query.rs: pub fn scopes(db: &dyn DownstreamDb, file: SourceFile) -> Arc<ScopeTree> {
+- src/rowan.rs: pub fn to_rowan(root: &GreenNode, source: &Source<'_>) -> rowan::GreenNode {
 - src/sink.rs: pub trait Sink {
 - src/sink.rs: pub fn drive_sink(
 - src/sink.rs: pub struct TriviaRecord {
@@ -1531,13 +1533,19 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/tree.rs: pub has_error: bool,
 - src/tree.rs: pub children: Vec<GreenChild>,
 - src/tree.rs: pub fn render(&self, source: &crate::input::Source<'_>) -> String {
+- src/tree.rs: pub fn render_from(&self, source: &crate::input::Source<'_>, start: u32) -> String {
 - src/tree.rs: pub fn node_count(&self) -> usize {
 - src/tree.rs: pub fn token_count(&self) -> usize {
 - src/tree.rs: pub fn token_ranges(&self) -> Vec<(crate::TokenKind, Range<u32>)> {
+- src/tree.rs: pub fn token_ranges_from(&self, start: u32) -> Vec<(crate::TokenKind, Range<u32>)> {
+- src/tree.rs: pub struct CacheStats {
+- src/tree.rs: pub node_dedup_hits: u64,
+- src/tree.rs: pub node_dedup_misses: u64,
 - src/tree.rs: pub struct NodeCache {
 - src/tree.rs: pub fn new() -> Self {
+- src/tree.rs: pub fn stats(&self) -> CacheStats {
 - src/tree.rs: pub struct TreeBuilder<'s> {
-- src/tree.rs: pub fn with_source(_cache: Arc<NodeCache>, source: &'s crate::input::Source<'s>) -> Self {
+- src/tree.rs: pub fn with_source(cache: Arc<NodeCache>, source: &'s crate::input::Source<'s>) -> Self {
 - src/tree.rs: pub fn attach_trivia_records(&mut self, records: &[TriviaRecord]) {
 - src/tree.rs: pub fn attach_trivia_owned(&mut self, records: Vec<TriviaRecord>) {
 - src/tree.rs: pub fn finish(mut self) -> Result<Arc<GreenNode>, String> {
