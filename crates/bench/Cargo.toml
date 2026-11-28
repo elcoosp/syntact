@@ -9,6 +9,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dev-dependencies]
+cli.workspace = true
 criterion.workspace = true
 codegen-rust.workspace = true
 gir-analysis.workspace = true
@@ -132,6 +133,14 @@ harness = false
 
 [[bench]]
 name = "partial"
+harness = false
+
+[[bench]]
+name = "cli_bench"
+harness = false
+
+[[bench]]
+name = "cli_fuzz"
 harness = false
 
 [lints]
