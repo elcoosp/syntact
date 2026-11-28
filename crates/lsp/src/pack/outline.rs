@@ -141,9 +141,12 @@ impl Outline {
                         self.nodes[index as usize].first_significant = inherited;
                     }
                 }
-                runtime_core::tree::GreenChild::Token { kind, range } => {
-                    let span = (range.start as usize).min(text.len())
-                        ..(range.end as usize).min(text.len());
+                runtime_core::tree::GreenChild::Token { kind, text_len } => {
+                    // Leaves carry no position: the span derives from the
+                    // running cursor (the interned-tree contract).
+                    let start32 = u32::try_from(offset).unwrap_or(u32::MAX);
+                    let end32 = start32.saturating_add(*text_len);
+                    let span = (start32 as usize).min(text.len())..(end32 as usize).min(text.len());
                     let slice = text.get(span.start..span.end).unwrap_or("");
                     let significant = slice.bytes().any(|byte| !byte.is_ascii_whitespace());
                     if significant && self.nodes[index as usize].first_significant.is_none() {
