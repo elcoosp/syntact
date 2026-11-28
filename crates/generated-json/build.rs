@@ -30,12 +30,13 @@ fn main() {
     let kinds_path = quote(&out_dir.join("kinds.rs"));
     let scanner_path = quote(&out_dir.join("scanner.rs"));
     let parser_path = quote(&out_dir.join("parser.rs"));
+    let incremental_path = quote(&out_dir.join("incremental.rs"));
     let raw_lib = emitted.file("src/lib.rs").expect("emitted lib.rs present");
     let stripped = strip_crate_header(raw_lib);
     let lib_body = stripped.replace(
-        "pub mod kinds;\npub mod parser;\npub mod scanner;\n",
+        "pub mod kinds;\npub mod parser;\npub mod scanner;\npub mod incremental;\n",
         &format!(
-            "#[path = {kinds_path}]\npub mod kinds;\n#[path = {parser_path}]\npub mod parser;\n#[path = {scanner_path}]\npub mod scanner;\n",
+            "#[path = {kinds_path}]\npub mod kinds;\n#[path = {parser_path}]\npub mod parser;\n#[path = {scanner_path}]\npub mod scanner;\n#[path = {incremental_path}]\npub mod incremental;\n",
         ),
     );
     write_file(&out_dir.join("generated_lib.rs"), &lib_body);
@@ -50,6 +51,12 @@ fn main() {
     write_file(
         &out_dir.join("parser.rs"),
         emitted.file("src/parser.rs").expect("parser emitted"),
+    );
+    write_file(
+        &out_dir.join("incremental.rs"),
+        emitted
+            .file("src/incremental.rs")
+            .expect("incremental emitted"),
     );
 
     // Re-run when the emitter or fixture changes.
