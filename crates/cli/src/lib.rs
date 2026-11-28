@@ -52,6 +52,8 @@ use gir_ir::Grammar;
 use pack_registry::PackRegistry;
 use runtime_core::input::Source;
 
+pub mod bench;
+pub mod fuzz;
 pub mod import;
 pub mod pgo;
 pub mod testall;
@@ -169,6 +171,55 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Measure pack parse performance over documents and report the
+    /// §10.1 budget rows — the §9.1 "budget report" artifact, with
+    /// `--save-baseline`/`--baseline` report artifacts (roadmap §10.2).
+    /// Budgets are judged only in release builds; a `.gir` grammar is a
+    /// named refusal (budgets are per-pack numbers).
+    Bench {
+        /// Documents to measure (`-` reads stdin once).
+        #[arg(value_name = "FILE", num_args = 1..)]
+        files: Vec<String>,
+        /// The pack to drive (default: the first file's extension's
+        /// registered pack; stdin defaults to `json`).
+        #[arg(short = 'p', long = "pack", value_name = "PACK")]
+        pack: Option<String>,
+        /// Median over this many timed parse runs per document.
+        #[arg(long, default_value_t = 20)]
+        iters: u32,
+        /// Write the §10.2 report artifact into this directory.
+        #[arg(long, value_name = "DIR")]
+        save_baseline: Option<String>,
+        /// Compare against a saved baseline report (path to
+        /// `bench-report.json`).
+        #[arg(long, value_name = "FILE")]
+        baseline: Option<String>,
+        /// Emit machine-readable JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Fuzz the §11.1.5 invariants (safety, lexer determinism,
+    /// incremental equivalence, losslessness, recovery determinism)
+    /// over mutated seed documents through a registered pack — the §9.1
+    /// `fuzz` command, deterministic (fixed-seed), std-only.
+    Fuzz {
+        /// Seed documents to mutate (`-` reads stdin once).
+        #[arg(value_name = "FILE", num_args = 1..)]
+        files: Vec<String>,
+        /// The pack to drive (default: the first file's extension's
+        /// registered pack; stdin defaults to `json`).
+        #[arg(short = 'p', long = "pack", value_name = "PACK")]
+        pack: Option<String>,
+        /// Mutants to generate (one per case).
+        #[arg(long, default_value_t = 128)]
+        cases: u32,
+        /// The xorshift seed (same seed → same mutants → same report).
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Emit machine-readable JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Differential-test the descent engine against the table-driven
     /// LR(1) backend over a corpus through one grammar (roadmap §7.4
     /// "Cross-backend oracle", §11.1 #4): the backends must agree on
@@ -225,6 +276,28 @@ where
             json,
         } => cmd_pgo(&files, pack.as_deref(), out.as_deref(), json),
         Command::Import { file, out, json } => cmd_import(&file, out.as_deref(), json),
+        Command::Bench {
+            files,
+            pack,
+            iters,
+            save_baseline,
+            baseline,
+            json,
+        } => cmd_bench(
+            &files,
+            pack.as_deref(),
+            iters,
+            save_baseline.as_deref(),
+            baseline.as_deref(),
+            json,
+        ),
+        Command::Fuzz {
+            files,
+            pack,
+            cases,
+            seed,
+            json,
+        } => cmd_fuzz(&files, pack.as_deref(), cases, seed, json),
         Command::TestAll {
             grammar,
             files,
@@ -408,6 +481,156 @@ fn cmd_testall(grammar_path: &str, files: &[String], json: bool) -> i32 {
             USAGE
         }
     }
+}
+
+/// Fuzz the §11.1.5 invariants over mutated seed documents (the §9.1
+/// `fuzz` command): deterministic, std-only, violations exit FAIL.
+/// Grammar files are a named refusal — the invariants gate the shipped
+/// packs' surfaces, and generated crates run their own emitted gates.
+fn cmd_fuzz(files: &[String], pack: Option<&str>, cases: u32, seed: u64, json: bool) -> i32 {
+    if files.is_empty() {
+        eprintln!("fuzz: no seed documents given");
+        return USAGE;
+    }
+    for file in files {
+        let is_grammar = std::path::Path::new(file)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("gir"));
+        if is_grammar {
+            eprintln!(
+                "fuzz: `{file}` is a grammar — the §11.1.5 invariants run over pack \
+                 documents; generated crates gate themselves (emitted tests)"
+            );
+            return USAGE;
+        }
+    }
+    let registry = registry();
+    let Some(entry) = resolve_pack(&registry, pack, &files[0]) else {
+        return USAGE;
+    };
+    let mut docs = Vec::with_capacity(files.len());
+    for file in files {
+        match read_input(file) {
+            Ok(source) => docs.push(fuzz::Doc {
+                name: if file == "-" {
+                    "stdin".to_owned()
+                } else {
+                    file.clone()
+                },
+                source,
+            }),
+            Err(error) => {
+                eprintln!("{error}");
+                return USAGE;
+            }
+        }
+    }
+
+    let report = fuzz::run(entry, &docs, cases, seed);
+    if json {
+        print!("{}", fuzz::render_json(&report));
+    } else {
+        print!("{}", fuzz::render_text(&report));
+    }
+    if report.violations.is_empty() {
+        OK
+    } else {
+        FAIL
+    }
+}
+
+/// Measure pack performance over documents and report the §10.1 budget
+/// rows (the §9.1 "budget report"; the §10.2 `--save-baseline` /
+/// `--baseline` artifacts).
+///
+/// The pack resolves like `conformance` (explicit `--pack`, else the
+/// first file's extension, else `json`). Grammar files are a named
+/// refusal: the §10.1 budget rows are per-pack numbers, and generated
+/// crates are benched through the bench crate's suites, not here.
+fn cmd_bench(
+    files: &[String],
+    pack: Option<&str>,
+    iters: u32,
+    save_baseline: Option<&str>,
+    baseline: Option<&str>,
+    json: bool,
+) -> i32 {
+    if files.is_empty() {
+        eprintln!("bench: no documents given");
+        return USAGE;
+    }
+    if iters == 0 {
+        eprintln!("bench: --iters must be at least 1");
+        return USAGE;
+    }
+    for file in files {
+        let is_grammar = std::path::Path::new(file)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("gir"));
+        if is_grammar {
+            eprintln!(
+                "bench: `{file}` is a grammar — budgets are per-pack numbers (§10.1); \
+                 drive documents through `--pack`, and bench generated crates \
+                 through `cargo bench -p bench`"
+            );
+            return USAGE;
+        }
+    }
+    let registry = registry();
+    let Some(entry) = resolve_pack(&registry, pack, &files[0]) else {
+        return USAGE;
+    };
+    let mut docs = Vec::with_capacity(files.len());
+    for file in files {
+        match read_input(file) {
+            Ok(source) => docs.push(bench::Doc {
+                name: if file == "-" {
+                    "stdin".to_owned()
+                } else {
+                    file.clone()
+                },
+                source,
+            }),
+            Err(error) => {
+                eprintln!("{error}");
+                return USAGE;
+            }
+        }
+    }
+
+    let measured = bench::measure(entry, &docs, iters);
+    let mut report = bench::evaluate(&measured, &bench::plan_budgets(), measured.gated);
+    if let Some(baseline_path) = baseline {
+        match bench::load_baseline(std::path::Path::new(baseline_path)) {
+            Ok(loaded) => report.deltas = bench::compare(&report, &loaded),
+            Err(error) => {
+                eprintln!("{error}");
+                return USAGE;
+            }
+        }
+    }
+    if let Some(dir) = save_baseline {
+        match bench::save_baseline(&report, std::path::Path::new(dir)) {
+            Ok(path) => println!("baseline: {path}"),
+            Err(error) => {
+                eprintln!("{error}");
+                return USAGE;
+            }
+        }
+    }
+
+    if json {
+        print!("{}", bench::render_json(&report));
+    } else {
+        print!("{}", bench::render_text(&report));
+    }
+    let failed = report
+        .budgets
+        .iter()
+        .filter(|budget| budget.pass == Some(false))
+        .count();
+    let broken = report.documents.iter().filter(|doc| !doc.lossless).count();
+    if failed == 0 && broken == 0 { OK } else { FAIL }
 }
 
 /// Read a file (or stdin for `-`).
