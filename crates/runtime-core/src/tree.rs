@@ -2,32 +2,46 @@
 //! issue 008).
 //!
 //! Green nodes are immutable trees (`GreenNode`): children + trivia,
-//! renderable byte-faithfully. Position-independence — §7.6's and
-//! ADR-004's interning substrate, where token leaves carry `text_len`
-//! and parents pre-carry child relative offsets — is the named §7.6
-//! gap: token leaves here carry absolute `Range<u32>`s, so the
-//! [`NodeCache`] slot is the interning seam, not a working dedup (see
-//! the `NodeCache` docs). [`TreeBuilder`] is the tree-sink side of
-//! [`crate::sink::Sink`]: it consumes the packed event stream plus a
-//! source and produces one root [`GreenNode`]. Trivia rides
-//! [`crate::sink::TriviaRecord`]s (ADR-008) — never token events.
+//! renderable byte-faithfully. Token leaves are **position-independent**
+//! — they carry `kind` + `text_len`, and every absolute byte range is
+//! derived top-down from a start offset (`render`, [`crate::view`], the
+//! diff walk). That is the §7.6/ADR-004 interning substrate: with
+//! positions out of the tree, equal-content nodes at different positions
+//! are structurally equal, and [`NodeCache`] hash-conses them into one
+//! `Arc<GreenNode>` (whole-node dedup, >3-children cutoff,
+//! content-verified keys). [`TreeBuilder`] is the tree-sink side of [`crate::sink::Sink`]:
+//! it consumes the packed event stream plus a source and produces one
+//! root [`GreenNode`], interning every completed node it built. Trivia
+//! rides [`crate::sink::TriviaRecord`]s (ADR-008) — never token events.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
 use crate::sink::{Sink, TriviaRecord};
 
+/// Whole-node interning skips frames wider than this many children
+/// (rowan's measured cost/benefit trade-off: hashing wide nodes costs
+/// more than the dedup saves).
+const INTERN_MAX_CHILDREN: usize = 3;
+
 /// A green-tree child: either an interior node or a token leaf.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GreenChild {
-    /// An interior node (shared via `Arc` — the structural-sharing layer).
+    /// An interior node (shared via `Arc` — the structural-sharing layer;
+    /// interned subtrees share one `Arc` across every occurrence).
     Node(Arc<GreenNode>),
-    /// A token leaf covering `range` of the source.
+    /// A token leaf of `text_len` source bytes. Leaves carry no offset:
+    /// the byte range is derived from the walk position, so the same
+    /// leaf is correct at every occurrence.
     Token {
         /// Token kind.
         kind: crate::TokenKind,
-        /// Byte range in the source (zero trivia leaves are allowed).
-        range: Range<u32>,
+        /// Text length in bytes (zero-width leaves are allowed — the
+        /// synthesized EOF leaf is the canonical one).
+        text_len: u32,
     },
 }
 
@@ -37,7 +51,7 @@ impl GreenChild {
     pub fn text_len(&self) -> u32 {
         match self {
             Self::Node(node) => node.text_len,
-            Self::Token { range, .. } => range.end.saturating_sub(range.start),
+            Self::Token { text_len, .. } => *text_len,
         }
     }
 
@@ -56,7 +70,7 @@ impl GreenChild {
 pub struct GreenNode {
     /// Node kind.
     pub kind: crate::NodeKind,
-    /// Sum of child text lengths (cached for O(1) parent math).
+    /// Sum of child text lengths (cached for O(1) offset math).
     pub text_len: u32,
     /// Whether this subtree contains an ERROR node/token.
     pub has_error: bool,
@@ -65,31 +79,50 @@ pub struct GreenNode {
 }
 
 impl GreenNode {
-    /// Render byte-faithfully: concatenating all token leaf slices in DFS
-    /// order reproduces the source exactly.
+    /// Render byte-faithfully: concatenating every token leaf's source
+    /// bytes in DFS order reproduces the source exactly.
+    ///
+    /// Anchored at offset 0 — the shape [`TreeBuilder`] produces (the
+    /// root covers the whole source). For a subtree, use
+    /// [`Self::render_from`] with the subtree's own absolute start.
     ///
     /// # Panics
-    /// Never for trees built by [`TreeBuilder`] (token ranges are in-bounds
-    /// and on char boundaries); a hand-built tree with out-of-bounds ranges
-    /// panics on slice.
+    /// Never for trees built by [`TreeBuilder`] (derived ranges are
+    /// in-bounds and on char boundaries); a hand-built tree whose
+    /// `text_len`s overrun the source panics on slice.
     pub fn render(&self, source: &crate::input::Source<'_>) -> String {
+        self.render_from(source, 0)
+    }
+
+    /// Render anchored at `start` — the byte offset this node begins at
+    /// in `source` (recovered with [`crate::view::node_span`] for
+    /// subtrees). Derived offsets make this correct for interned
+    /// subtrees at any position: equal content renders equal bytes.
+    ///
+    /// # Panics
+    /// Same bounds contract as [`Self::render`].
+    pub fn render_from(&self, source: &crate::input::Source<'_>, start: u32) -> String {
         let mut out = String::with_capacity(self.text_len as usize);
-        self.render_into(source, &mut out);
+        self.render_into(source, start, &mut out);
         out
     }
 
-    fn render_into(&self, source: &crate::input::Source<'_>, out: &mut String) {
+    fn render_into(&self, source: &crate::input::Source<'_>, start: u32, out: &mut String) {
+        let mut cursor = start;
         for child in &self.children {
             match child {
-                GreenChild::Node(node) => node.render_into(source, out),
-                GreenChild::Token { range, .. } => {
-                    out.push_str(source.slice(range.clone()));
+                GreenChild::Node(node) => node.render_into(source, cursor, out),
+                GreenChild::Token { text_len, .. } => {
+                    let end = cursor.saturating_add(*text_len);
+                    out.push_str(source.slice(cursor..end));
                 }
             }
+            cursor = cursor.saturating_add(child.text_len());
         }
     }
 
-    /// Total green nodes in this subtree (this node included).
+    /// Total green nodes in this subtree (this node included; interned
+    /// nodes count once per logical occurrence).
     #[must_use]
     pub fn node_count(&self) -> usize {
         1 + self
@@ -114,38 +147,158 @@ impl GreenNode {
             .sum()
     }
 
-    /// All token leaves as `(kind, range)` pairs in DFS order.
+    /// All token leaves as `(kind, range)` pairs in DFS order, anchored
+    /// at offset 0 (the root shape [`TreeBuilder`] produces).
     #[must_use]
     pub fn token_ranges(&self) -> Vec<(crate::TokenKind, Range<u32>)> {
+        self.token_ranges_from(0)
+    }
+
+    /// [`Self::token_ranges`] anchored at `start` — for a subtree whose
+    /// absolute begin is known (recovered with
+    /// [`crate::view::node_span`]).
+    #[must_use]
+    pub fn token_ranges_from(&self, start: u32) -> Vec<(crate::TokenKind, Range<u32>)> {
         let mut out = Vec::new();
-        self.collect_tokens(&mut out);
+        self.collect_tokens(start, &mut out);
         out
     }
 
-    fn collect_tokens(&self, out: &mut Vec<(crate::TokenKind, Range<u32>)>) {
+    fn collect_tokens(&self, start: u32, out: &mut Vec<(crate::TokenKind, Range<u32>)>) {
+        let mut cursor = start;
         for child in &self.children {
             match child {
-                GreenChild::Node(node) => node.collect_tokens(out),
-                GreenChild::Token { kind, range } => out.push((*kind, range.clone())),
+                GreenChild::Node(node) => node.collect_tokens(cursor, out),
+                GreenChild::Token { kind, text_len } => {
+                    let end = cursor.saturating_add(*text_len);
+                    out.push((*kind, cursor..end));
+                }
             }
+            cursor = cursor.saturating_add(child.text_len());
         }
     }
 }
 
-/// Interning cache for token kinds (cstree lineage): v0 keeps token leaves
-/// un-hashed (cheap) — the cache shape exists so the interning backend can
-/// slot in without touching the builder API.
+/// One child signature in a [`NodeKey`]: a `Copy` identity so the key
+/// itself never heap-allocates (the dhat budgets count every block —
+/// interning must not tax the parse path it accelerates).
 ///
-/// This is the §7.6/ADR-004 named gap, not a working dedup: whole-node
-/// hash-consing needs position-independent green nodes (token leaves
-/// carrying `text_len`, parents pre-carrying child relative offsets —
-/// rowan's layout), while the current leaf carries an absolute
-/// `Range<u32>`, so equal-content nodes at different positions are
-/// structurally unequal. The builder consumes the cache through the
-/// stable signature so the dedup lands without an API break.
+/// `Node` signatures are allocation pointers: interned children are
+/// canonical (same `Arc` ⇔ same content), unique children are their own
+/// identity. `Token` signatures are the token's kind plus the
+/// precomputed digest of its bytes (computed once per token at build
+/// time — the plan's "pre-hashing"). A digest is a *candidate* identity:
+/// the probe verifies the candidate's actual bytes against the cached
+/// canonical's retained bytes, so a digest collision costs a dedup miss,
+/// never a wrong merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ChildSig {
+    /// An interior child identified by its `Arc` allocation.
+    Node(usize),
+    /// A token child identified by kind + content digest (verified
+    /// byte-exactly against the canonical's retained bytes on probe).
+    Token {
+        /// Token kind.
+        kind: crate::TokenKind,
+        /// Precomputed digest of the token's source bytes (SipHash-1-3,
+        /// fixed keys — deterministic across runs, per the determinism
+        /// invariant).
+        content_hash: u64,
+    },
+}
+
+/// A whole-node identity: kind, error flag, and the child signatures in
+/// order. Fixed-size `Copy`: interning candidates have at most
+/// [`INTERN_MAX_CHILDREN`] children; unused slots are the same filler
+/// value on both sides of every comparison, so they contribute nothing
+/// to equality or hashing beyond consistency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct NodeKey {
+    /// Node kind.
+    kind: crate::NodeKind,
+    /// Error flag (an error-bearing node is never equal to a clean one).
+    has_error: bool,
+    /// Child signatures; slots past `n` are filler (`Node(0)`).
+    children: [ChildSig; INTERN_MAX_CHILDREN],
+    /// Number of meaningful slots in `children`.
+    n: u8,
+}
+
+/// One cache entry. The lifecycle is two-phase: the first occurrence of
+/// a shape inserts the zero-heap [`Entry::Seen`] marker (unique content —
+/// the overwhelmingly common case in real code — never pays a byte of
+/// retention); the SECOND occurrence promotes the entry to
+/// [`Entry::Canonical`] and arms it for hits from the third occurrence
+/// on. Exactness is never at risk: a canonical entry verifies probe
+/// candidates byte-for-byte against its retained bytes, and the seen
+/// phase shares nothing (its `Arc` is never returned to anyone).
+#[derive(Debug)]
+enum Entry {
+    /// A shape seen once; no content retained (zero heap).
+    Seen,
+    /// An armed canonical: the retained bytes are the SECOND
+    /// occurrence's token children (in child order, concatenated — one
+    /// box per unique repeated shape), with per-token lengths. Probe
+    /// candidates byte-verify against these before any `Arc` is shared.
+    Canonical {
+        /// The canonical subtree (shared on every verified hit).
+        green: Arc<GreenNode>,
+        /// Concatenated exact source bytes of the canonical's token
+        /// children, in child order (probe candidates compare against
+        /// this with a running cursor — equal content implies equal
+        /// lengths).
+        token_bytes: Box<[u8]>,
+    },
+}
+
+/// Dedup counters for one build (the observability seam the bench and
+/// tests read; mirrors the incremental engine's `fast_path` accounting).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheStats {
+    /// Whole-node interning hits: builds that reused an existing `Arc`.
+    pub node_dedup_hits: u64,
+    /// Whole-node interning misses: builds that allocated a fresh `Arc`
+    /// (inserted, or a digest-collision refusal) — cutoff-skipped frames
+    /// count as neither.
+    pub node_dedup_misses: u64,
+}
+
+/// Interning cache for whole green nodes (roadmap §7.6, ADR-004): the
+/// hash-consing backend the tree builder consults on every completed
+/// node. Equal-content subtrees map to one `Arc<GreenNode>` — the
+/// structural-sharing substrate rowan measures at ~17% fewer green-node
+/// allocations on repetitive files.
+///
+/// Entries are two-phase: the first occurrence of a shape inserts a
+/// zero-heap `Seen` marker, the second promotes it to an armed canonical
+/// (one retained content box), and every later occurrence byte-verifies
+/// against it — so unique shapes (the common case in real code) never
+/// pay a byte of retention, while repetitive shapes converge on one
+/// `Arc`. Keys are fixed-size `Copy` signatures (no heap on the probe
+/// path); token identities are content digests verified byte-exactly
+/// against the canonical's retained bytes, so a digest collision can
+/// only miss, never merge two different subtrees. Frames wider than
+/// [`INTERN_MAX_CHILDREN`] skip the cache (rowan's measured trade-off).
+/// The cache is single-parse: one `NodeCache` per parse — every pack
+/// already constructs one.
+///
+/// The map sits in a `RefCell` because callers keep their own
+/// `Arc<NodeCache>` handle (for [`Self::stats`]) while the builder
+/// interns: `Arc::get_mut` would be defeated by that second handle. The
+/// cache stays `!Sync` by design (single-threaded parser core — the same
+/// contract the descent engine and pack reference parsers document).
 #[derive(Debug, Default)]
 pub struct NodeCache {
-    _private: (),
+    inner: RefCell<CacheInner>,
+}
+
+/// The mutable half of [`NodeCache`] (borrowed per interning lookup).
+#[derive(Debug, Default)]
+struct CacheInner {
+    /// Interning entries keyed by content-exact identity.
+    nodes: HashMap<NodeKey, Entry>,
+    /// Dedup counters.
+    stats: CacheStats,
 }
 
 impl NodeCache {
@@ -154,37 +307,197 @@ impl NodeCache {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// The build's dedup counters (hits, misses).
+    #[must_use]
+    pub fn stats(&self) -> CacheStats {
+        self.inner.borrow().stats
+    }
+
+    /// Intern one completed node: `children` is the node's child list,
+    /// `token_ranges` the staged ranges of its token children in order.
+    /// Returns the canonical `Arc` — either the freshly built node
+    /// (counted a miss) or the cache's verified-equal node (counted a
+    /// hit; `fresh` is dropped). Frames wider than
+    /// [`INTERN_MAX_CHILDREN`] return `fresh` untouched.
+    fn intern(
+        &self,
+        fresh: Arc<GreenNode>,
+        token_ranges: &[Range<u32>],
+        source: &crate::input::Source<'_>,
+    ) -> Arc<GreenNode> {
+        if fresh.children.len() > INTERN_MAX_CHILDREN {
+            return fresh; // cutoff: neither hit nor miss
+        }
+        // The signature pass: allocation-free (pointers and precomputed
+        // digests only).
+        let mut tokens = token_ranges.iter();
+        let mut children = [ChildSig::Node(0); INTERN_MAX_CHILDREN];
+        let mut n = 0u8;
+        for child in &fresh.children {
+            children[usize::from(n)] = match child {
+                GreenChild::Node(arc) => ChildSig::Node(Arc::as_ptr(arc) as usize),
+                GreenChild::Token { kind, .. } => {
+                    let range = tokens.next().unwrap_or(&(0..0));
+                    let bytes = source.slice(range.clone()).as_bytes();
+                    let content_hash = {
+                        let mut hasher = DefaultHasher::new();
+                        bytes.hash(&mut hasher);
+                        hasher.finish()
+                    };
+                    ChildSig::Token {
+                        kind: *kind,
+                        content_hash,
+                    }
+                }
+            };
+            n += 1;
+        }
+        let key = NodeKey {
+            kind: fresh.kind,
+            has_error: fresh.has_error,
+            children,
+            n,
+        };
+        let mut inner = self.inner.borrow_mut();
+        // Digest is only a candidate: a canonical probe verifies the
+        // candidate's actual bytes against the canonical's retained
+        // bytes, in child order. Node children need no verification — an
+        // `Arc` match is the whole subtree, transitively exact. The
+        // closure owns its result so the map borrow ends before the
+        // mutation below.
+        let probe = inner.nodes.get(&key).map(|entry| match entry {
+            // Second occurrence: arm the cache with THIS occurrence's
+            // bytes and return the fresh `Arc` (the seen occurrence never
+            // shared anything, so there is nothing to verify against —
+            // and nothing wrong can be shared later: hits from here on
+            // byte-verify against these retained bytes).
+            Entry::Seen => None,
+            Entry::Canonical {
+                green, token_bytes, ..
+            } => {
+                let mut cursor = 0usize;
+                let mut verified = true;
+                for range in token_ranges {
+                    let len = usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(0);
+                    let candidate = source.slice(range.clone()).as_bytes();
+                    let retained = token_bytes.get(cursor..cursor + len).unwrap_or(&[][..]);
+                    if candidate != retained {
+                        verified = false;
+                        break;
+                    }
+                    cursor += len;
+                }
+                if verified {
+                    Some(Arc::clone(green))
+                } else {
+                    // Digest collision with a different canonical: refuse
+                    // the merge (conservative miss; the entry stays
+                    // authoritative).
+                    None
+                }
+            }
+        });
+        match probe {
+            Some(Some(green)) => {
+                inner.stats.node_dedup_hits += 1;
+                green
+            }
+            Some(None) => {
+                // Seen phase (second occurrence) or a collision refusal:
+                // either way this build allocates its own `Arc`.
+                let was_seen = matches!(
+                    inner.nodes.get(&key).map(|e| matches!(e, Entry::Seen)),
+                    Some(true)
+                );
+                if was_seen {
+                    let mut token_bytes = Vec::new();
+                    for range in token_ranges {
+                        token_bytes.extend_from_slice(source.slice(range.clone()).as_bytes());
+                    }
+                    inner.nodes.insert(
+                        key,
+                        Entry::Canonical {
+                            green: Arc::clone(&fresh),
+                            token_bytes: token_bytes.into_boxed_slice(),
+                        },
+                    );
+                }
+                inner.stats.node_dedup_misses += 1;
+                fresh
+            }
+            None => {
+                // First occurrence: the zero-heap Seen marker only.
+                inner.stats.node_dedup_misses += 1;
+                inner.nodes.insert(key, Entry::Seen);
+                fresh
+            }
+        }
+    }
+}
+
+/// One open builder frame: the node under construction plus the staged
+/// ranges of its token children. Staging is INLINE (the dhat budgets
+/// count every heap block — a staging `Vec` per token-bearing frame
+/// taxed the parse path interning exists to accelerate) and live only
+/// while the frame is an interning candidate: once the frame exceeds
+/// [`INTERN_MAX_CHILDREN`] children it turns wide, stops staging, and
+/// skips the cache at completion.
+#[derive(Debug)]
+struct OpenNode {
+    /// Node kind.
+    kind: crate::NodeKind,
+    /// Children in emission order.
+    children: Vec<GreenChild>,
+    /// Staged ranges of the token children, in child order (trivia
+    /// leaves included — every leaf's range stages here in lockstep
+    /// while the frame is narrow). Slots past `staged` are filler.
+    token_ranges: [Range<u32>; INTERN_MAX_CHILDREN],
+    /// Number of staged slots (== token-children count while narrow).
+    staged: u8,
+    /// True once the frame exceeded the interning width: staging stops
+    /// and completion skips the cache.
+    wide: bool,
+    /// Error flag (set by ERROR tokens and error events).
+    has_error: bool,
 }
 
 /// The tree-building sink: consumes packed steps + trivia records and
-/// produces one root [`GreenNode`].
+/// produces one root [`GreenNode`], interning every completed node
+/// through the [`NodeCache`].
 #[derive(Debug)]
 pub struct TreeBuilder<'s> {
-    /// Stack of open nodes: `(kind, children, has_error)`.
-    stack: Vec<(crate::NodeKind, Vec<GreenChild>, bool)>,
-    /// Completed top-level nodes (sibling roots are an error at finish).
-    roots: Vec<GreenChild>,
+    /// Stack of open nodes.
+    stack: Vec<OpenNode>,
+    /// Completed top-level nodes beyond the first (sibling roots are an
+    /// error at finish; the first is held for tail interning).
+    siblings: Vec<GreenChild>,
+    /// The completed root awaiting its trivia tail + EOF and interning.
+    pending_root: Option<OpenNode>,
     /// Trivia records to interleave at token time (ADR-008).
     trivia: Vec<TriviaRecord>,
     /// Next trivia record not yet attached.
     trivia_idx: usize,
-    /// The source (for bounds checks and EOF synthesis).
-    source_len: u32,
-    _marker: std::marker::PhantomData<&'s ()>,
+    /// The interning cache (shared with the caller for stats).
+    cache: Arc<NodeCache>,
+    /// The source (token content keys and EOF synthesis).
+    source: &'s crate::input::Source<'s>,
 }
 
 impl<'s> TreeBuilder<'s> {
-    /// A builder attached to a source (byte-faithfulness needs the source
-    /// length for the EOF synthesis; the cache slot keeps the cstree shape).
+    /// A builder attached to a source. The cache is consumed through
+    /// this stable signature: callers keep their own `Arc` handle to
+    /// read the build's dedup stats.
     #[must_use]
-    pub fn with_source(_cache: Arc<NodeCache>, source: &'s crate::input::Source<'s>) -> Self {
+    pub fn with_source(cache: Arc<NodeCache>, source: &'s crate::input::Source<'s>) -> Self {
         Self {
             stack: Vec::new(),
-            roots: Vec::new(),
+            siblings: Vec::new(),
+            pending_root: None,
             trivia: Vec::new(),
             trivia_idx: 0,
-            source_len: u32::try_from(source.len()).unwrap_or(u32::MAX),
-            _marker: std::marker::PhantomData,
+            cache,
+            source,
         }
     }
 
@@ -201,25 +514,71 @@ impl<'s> TreeBuilder<'s> {
     }
 
     /// Emit every trivia record that ENDS at or before `token_start` as
-    /// leaves, preserving order; returns whether any trailing record
-    /// touched the token (for trailing classification on the next step).
-    fn flush_trivia_before(&mut self, token_start: u32, children: &mut Vec<GreenChild>) {
+    /// leaves, preserving order; the leaves' ranges stage alongside (while
+    /// the frame stays narrow) so the parent's key sees the trivia
+    /// content.
+    fn flush_trivia_before(&mut self, token_start: u32, frame: &mut OpenNode) {
         while self.trivia_idx < self.trivia.len() {
             let record = &self.trivia[self.trivia_idx];
             if record.range.end > token_start {
                 break;
             }
-            children.push(GreenChild::Token {
-                kind: record.kind,
-                range: record.range.clone(),
+            let range = record.range.clone();
+            let kind = record.kind;
+            frame.children.push(GreenChild::Token {
+                kind,
+                text_len: range.end.saturating_sub(range.start),
             });
+            if !frame.wide && usize::from(frame.staged) < INTERN_MAX_CHILDREN {
+                frame.token_ranges[usize::from(frame.staged)] = range;
+                frame.staged += 1;
+            }
+            if frame.children.len() > INTERN_MAX_CHILDREN {
+                frame.wide = true;
+            }
             self.trivia_idx += 1;
         }
     }
 
+    /// Complete `frame` into an `Arc`, interning through the cache
+    /// unless the frame went wide (the >3-children cutoff).
+    fn complete(&self, frame: OpenNode) -> Arc<GreenNode> {
+        let OpenNode {
+            kind,
+            children,
+            token_ranges,
+            staged,
+            wide,
+            mut has_error,
+        } = frame;
+        // Single pass: text length and error flag in one scan (exit is
+        // the hottest sink path — every node pays it once).
+        let mut text_len = 0u32;
+        for child in &children {
+            text_len = text_len.saturating_add(child.text_len());
+            has_error |= child.has_error();
+        }
+        let fresh = Arc::new(GreenNode {
+            kind,
+            text_len,
+            has_error,
+            children,
+        });
+        if wide || fresh.children.len() > INTERN_MAX_CHILDREN {
+            return fresh; // cutoff: neither hit nor miss
+        }
+        self.cache
+            .intern(fresh, &token_ranges[..usize::from(staged)], self.source)
+    }
+
     /// Finish: synthesize the EOF token (zero-width at the source end;
     /// excluded from render by its empty range but visible in token
-    /// tables) and require exactly one root.
+    /// tables), append the pending root's trivia tail, intern the whole
+    /// root, and require exactly one root.
+    ///
+    /// The root interns at finish — not at its `exit` — so the trivia
+    /// tail and EOF leaf participate in its content key: two parses with
+    /// equal roots but different trailing trivia never share.
     ///
     /// # Errors
     /// When the builder is not exactly-one-rooted: no root at all,
@@ -231,63 +590,72 @@ impl<'s> TreeBuilder<'s> {
     /// Never in practice: the root `Arc` is freshly built and uniquely
     /// owned at this point; the `expect` documents that invariant.
     pub fn finish(mut self) -> Result<Arc<GreenNode>, String> {
-        // Trivia after the last token.
-        let mut tail: Vec<GreenChild> = Vec::new();
-        self.flush_trivia_before(self.source_len, &mut tail);
+        let source_end = u32::try_from(self.source.len()).unwrap_or(u32::MAX);
+        let Some(mut root) = self.pending_root.take() else {
+            return Err("no root node: drive at least one Start before finish".to_owned());
+        };
+        // Trivia after the last token stages onto the root frame.
+        self.flush_trivia_before(source_end, &mut root);
         // EOF token (zero-width at the source end; excluded from render by
         // its empty range but visible in token tables).
-        tail.push(GreenChild::Token {
+        root.children.push(GreenChild::Token {
             kind: crate::EOF_KIND,
-            range: self.source_len..self.source_len,
+            text_len: 0,
         });
-
-        match (self.roots.len(), self.stack.len()) {
-            (0, 0) => Err("no root node: drive at least one Start before finish".to_owned()),
-            (1, 0) => {
-                let Some(GreenChild::Node(mut root)) = self.roots.pop() else {
-                    return Err("root slot held a token".to_owned());
-                };
-                // The root Arc is freshly built and uniquely owned here.
-                let node = Arc::get_mut(&mut root).expect("freshly built root is unique");
-                node.children.extend(tail);
-                node.text_len = node.children.iter().map(GreenChild::text_len).sum();
-                node.has_error |= node.children.iter().any(GreenChild::has_error);
-                Ok(root)
-            }
-            (n, 0) => Err(format!("{n} sibling roots: the parser must emit one root")),
-            (_, open) => Err(format!("{open} node(s) still open at finish")),
+        if !root.wide && usize::from(root.staged) < INTERN_MAX_CHILDREN {
+            root.token_ranges[usize::from(root.staged)] = source_end..source_end;
+            root.staged += 1;
         }
+        if root.children.len() > INTERN_MAX_CHILDREN {
+            root.wide = true;
+        }
+
+        if !self.siblings.is_empty() {
+            return Err(format!(
+                "{} sibling roots: the parser must emit one root",
+                self.siblings.len() + 1
+            ));
+        }
+        if !self.stack.is_empty() {
+            return Err(format!("{} node(s) still open at finish", self.stack.len()));
+        }
+        Ok(self.complete(root))
     }
 }
 
 impl Sink for TreeBuilder<'_> {
     fn enter(&mut self, kind: crate::NodeKind) {
-        self.stack.push((kind, Vec::new(), false));
+        self.stack.push(OpenNode {
+            kind,
+            children: Vec::new(),
+            token_ranges: std::array::from_fn(|_| 0..0),
+            staged: 0,
+            wide: false,
+            has_error: false,
+        });
     }
 
     fn exit(&mut self) {
-        let Some((kind, children, mut has_error)) = self.stack.pop() else {
+        let Some(frame) = self.stack.pop() else {
             return; // drive_sink validates; never underflow a valid stream
         };
-        // Single pass: text length and error flag in one scan (exit is the
-        // hottest sink path — every node pays it once).
-        let mut text_len = 0u32;
-        for child in &children {
-            text_len = text_len.saturating_add(child.text_len());
-            has_error |= child.has_error();
-        }
-        let node = Arc::new(GreenNode {
-            kind,
-            text_len,
-            has_error,
-            children,
-        });
-        if let Some(parent) = self.stack.last_mut() {
-            parent.1.push(GreenChild::Node(node));
+        if !self.stack.is_empty() {
+            let node = self.complete(frame);
+            // Node children stage no range — `build_key` pulls a staged
+            // range only for token children.
+            if let Some(parent) = self.stack.last_mut() {
+                parent.children.push(GreenChild::Node(node));
+            }
+        } else if self.pending_root.is_none() {
+            // The first top-level node is stashed RAW: its completion —
+            // tail, EOF, interning — happens at finish, so the tail
+            // participates in its content key.
+            self.pending_root = Some(frame);
         } else {
-            // A top-level node completed: sibling roots are detected at
-            // `finish` (the parser contract is exactly one root).
-            self.roots.push(GreenChild::Node(node));
+            // Further siblings are detected at `finish` (the parser
+            // contract is exactly one root).
+            let node = self.complete(frame);
+            self.siblings.push(GreenChild::Node(node));
         }
     }
 
@@ -304,25 +672,41 @@ impl Sink for TreeBuilder<'_> {
         // record ends at or before the next token's start, and flushing
         // before the leaf preserves byte order exactly.
         let mut idx = self.trivia_idx;
-        let trivia = &self.trivia;
-        while idx < trivia.len() && trivia[idx].range.end <= range.start {
-            let record = &trivia[idx];
-            frame.1.push(GreenChild::Token {
-                kind: record.kind,
-                range: record.range.clone(),
+        while idx < self.trivia.len() && self.trivia[idx].range.end <= range.start {
+            let record = &self.trivia[idx];
+            let tr = record.range.clone();
+            let tk = record.kind;
+            frame.children.push(GreenChild::Token {
+                kind: tk,
+                text_len: tr.end.saturating_sub(tr.start),
             });
+            if !frame.wide && usize::from(frame.staged) < INTERN_MAX_CHILDREN {
+                frame.token_ranges[usize::from(frame.staged)] = tr;
+                frame.staged += 1;
+            }
+            if frame.children.len() > INTERN_MAX_CHILDREN {
+                frame.wide = true;
+            }
             idx += 1;
         }
         self.trivia_idx = idx;
         if kind == crate::ERROR_KIND {
-            frame.2 = true;
+            frame.has_error = true;
         }
-        frame.1.push(GreenChild::Token { kind, range });
+        let text_len = range.end.saturating_sub(range.start);
+        frame.children.push(GreenChild::Token { kind, text_len });
+        if !frame.wide && usize::from(frame.staged) < INTERN_MAX_CHILDREN {
+            frame.token_ranges[usize::from(frame.staged)] = range;
+            frame.staged += 1;
+        }
+        if frame.children.len() > INTERN_MAX_CHILDREN {
+            frame.wide = true;
+        }
     }
 
     fn error(&mut self, _diag: u32) {
-        if let Some((_, _, has_error)) = self.stack.last_mut() {
-            *has_error = true;
+        if let Some(frame) = self.stack.last_mut() {
+            frame.has_error = true;
         }
     }
 }
@@ -334,7 +718,7 @@ mod tree_tests {
     use crate::events::{Output, Step};
     use crate::input::Source;
     use crate::sink::{TriviaRecord, drive_sink};
-    use crate::tree::{GreenNode, NodeCache, TreeBuilder};
+    use crate::tree::{GreenChild, GreenNode, NodeCache, TreeBuilder};
 
     fn pack(steps: &[Step]) -> Output {
         let mut stream = Vec::new();
@@ -399,6 +783,14 @@ mod tree_tests {
         let tokens = tree.token_ranges();
         let kinds: Vec<u16> = tokens.iter().map(|(k, _)| *k).collect();
         assert_eq!(kinds, vec![1, 14, 2, crate::EOF_KIND]);
+        // Ranges are derived: trivia lands at its own offset, EOF is
+        // zero-width at the source end.
+        let spans: Vec<std::ops::Range<u32>> = tokens.into_iter().map(|(_, r)| r).collect();
+        assert_eq!(
+            spans,
+            vec![0..2, 2..3, 3..5, 5..5],
+            "derived per-leaf ranges, EOF zero-width at the end"
+        );
         // Render is byte-faithful: token + trivia + token + EOF(zero-width)
         // reproduce every byte exactly once.
         assert_eq!(tree.render(&Source::from_str_unchecked("abcde")), "abcde");
@@ -458,5 +850,47 @@ mod tree_tests {
         // A clean sibling of the error token is not marked.
         let clean = build(&[]);
         assert!(!clean.has_error);
+    }
+
+    #[test]
+    fn identical_siblings_share_the_armed_canonical() {
+        // Three equal 2-token children under one root: occurrence 1 arms
+        // the Seen marker (miss), occurrence 2 promotes (miss — its own
+        // Arc becomes canonical), occurrence 3 hits the canonical (the
+        // §7.6 dedup, unit-level).
+        let output = pack(&[
+            Step::Enter { kind: 0 },
+            Step::Enter { kind: 1 },
+            Step::Token { kind: 5, n_raw: 1 },
+            Step::Token { kind: 6, n_raw: 1 },
+            Step::Exit,
+            Step::Enter { kind: 1 },
+            Step::Token { kind: 5, n_raw: 1 },
+            Step::Token { kind: 6, n_raw: 1 },
+            Step::Exit,
+            Step::Enter { kind: 1 },
+            Step::Token { kind: 5, n_raw: 1 },
+            Step::Token { kind: 6, n_raw: 1 },
+            Step::Exit,
+            Step::Exit,
+        ]);
+        let ranges = [0..1, 1..2, 2..3, 3..4, 4..5, 5..6];
+        let src = Source::from_str_unchecked("ababab");
+        let cache = Arc::new(NodeCache::new());
+        let mut builder = TreeBuilder::with_source(Arc::clone(&cache), &src);
+        drive_sink(&output, &ranges, &mut builder).expect("drives");
+        let tree = builder.finish().expect("one root");
+        assert_eq!(cache.stats().node_dedup_hits, 1, "occurrence 3 hits");
+        let Some(GreenChild::Node(second)) = tree.children.get(1) else {
+            panic!("second child is a node");
+        };
+        let Some(GreenChild::Node(third)) = tree.children.get(2) else {
+            panic!("third child is a node");
+        };
+        assert!(
+            Arc::ptr_eq(second, third),
+            "occurrences 2+3 share the canonical Arc"
+        );
+        assert_eq!(tree.render(&src), "ababab");
     }
 }
