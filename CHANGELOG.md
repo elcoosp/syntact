@@ -6,6 +6,40 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### Generated incremental reuse — issue 045's parse_state gap / §7.7
+
+- **codegen-rust / generated-json**: the emitted parser crate ships the
+  §7.7 reuse seam — issue 045's named remaining gap ("the emitted
+  parser does not yet stamp `parse_state` for incremental reuse
+  (roadmap §7.7); the generated code is full-parse only") is closed
+  under the repo's established §7.7 mechanism, the token-margin reuse
+  engine (issue 030), which the emitted crate now wires over its own
+  clean-feed token stream. The lowering extracts the grammar's
+  bracket-literal block families (`{}`/`[]`/`()` in fixed family
+  order) as [`Lowered::bracket_pairs`] — both sides must be declared
+  literals; the emitter emits them as [`BRACKET_PAIRS`] and a new
+  `src/incremental.rs` module: [`incremental_edit`] (margin-window
+  fast path) and [`incremental_edit_with_brackets`] (the §7.7
+  balanced-block accelerator) over a `FeedLexer` adapter on
+  `scanner::feed`, re-exported at the crate root next to
+  `parse`/`parse_events`/`green_tree`. No second reuse engine: the
+  emitted crate depends on `incremental` the way it already depended
+  on `runtime-core` + `lexgen` (the substrate-reuse posture, ADR-013).
+  The §7.7 equivalence gate holds end-to-end on both surfaces:
+  `crates/generated-json/tests/incremental_reuse.rs` (the workspace
+  copy — single-token splice, multi-token block splice after the
+  margin predicate's `MultiTokenDamage` rejection, equivalence through
+  recovery regions, changed ranges pinned to the edited token) and the
+  standalone-crate gate's `incremental_seam` module
+  (`crates/codegen-rust/tests/emitted_crate_compiles.rs` — the emitted
+  crate cargo-tests its own seam). Criterion groups
+  `generated/incremental/margin` vs `generated/incremental/full_relex`
+  in `bench/benches/generated_json.rs`; consumer example
+  `crates/bench/examples/generated_incremental.rs`
+  (`cargo run -p bench --example generated_incremental`); the codegen
+  book chapter documents the emitted module; API snapshot regenerated
+  for `Lowered::bracket_pairs`.
+
 ### The downstream query layer — §7.8 / §12.2 p3d / §16.C.5
 
 - **runtime-core**: [`query`] — the salsa downstream layer, the
