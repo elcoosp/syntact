@@ -58,7 +58,7 @@ pub fn render_parse(pack: &str, tree: Result<Arc<GreenNode>, String>) -> String 
                 );
             }
             out.push_str("  ],\n  \"tree\": ");
-            render_tree(&root, &mut out, 0);
+            render_tree(&root, &mut out, 0, 0);
             out.push_str("\n}");
         }
         Err(message) => {
@@ -72,10 +72,12 @@ pub fn render_parse(pack: &str, tree: Result<Arc<GreenNode>, String>) -> String 
     out
 }
 
-/// Render one green subtree at `level` of pretty-printing: children get
-/// a 4-space column plus two per level; closers get two per level plus
-/// two (aligned under the inline `{"node": ...}` wrapper).
-fn render_tree(node: &GreenNode, out: &mut String, level: usize) {
+/// Render one green subtree at `level` of pretty-printing, anchored at
+/// `start` (the node's absolute offset — leaves carry no position, so
+/// token ranges derive from the running cursor). Children get a 4-space
+/// column plus two per level; closers get two per level plus two
+/// (aligned under the inline `{"node": ...}` wrapper).
+fn render_tree(node: &GreenNode, out: &mut String, level: usize, start: u32) {
     let _ = std::fmt::Write::write_fmt(
         out,
         format_args!(
@@ -89,29 +91,31 @@ fn render_tree(node: &GreenNode, out: &mut String, level: usize) {
         let pad = format!("{:1$}", "", 4 + 2 * level);
         let close = format!("{:1$}", "", 2 + 2 * level);
         out.push_str("[\n");
+        let mut cursor = start;
         for (index, child) in node.children.iter().enumerate() {
             let comma = if index + 1 < node.children.len() {
                 ","
             } else {
                 ""
             };
+            let end = cursor.saturating_add(child.text_len());
             match child {
                 GreenChild::Node(inner) => {
                     out.push_str(&pad);
-                    render_tree(inner, out, level + 1);
+                    render_tree(inner, out, level + 1, cursor);
                     out.push_str(comma);
                     out.push('\n');
                 }
-                GreenChild::Token { kind, range } => {
+                GreenChild::Token { kind, .. } => {
                     let _ = std::fmt::Write::write_fmt(
                         out,
                         format_args!(
-                            "{pad}{{\"token\": {{\"kind\": {}, \"range\": [{}, {}]}}}}{comma}\n",
-                            kind, range.start, range.end
+                            "{pad}{{\"token\": {{\"kind\": {kind}, \"range\": [{cursor}, {end}]}}}}{comma}\n"
                         ),
                     );
                 }
             }
+            cursor = end;
         }
         out.push_str(&close);
         out.push(']');
