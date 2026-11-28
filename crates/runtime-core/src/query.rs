@@ -187,9 +187,14 @@ fn visit(
     text: &str,
 ) -> usize {
     let index = nodes.len();
+    // Offsets are u32 at the green-tree boundary (`GreenNode` stores
+    // u32 spans); the clamp convention matches the `end` computation
+    // below — a >4 GiB text cannot occur behind that boundary, and the
+    // clamp keeps the conversion total instead of trusting a cast.
+    let start32 = u32::try_from(start).unwrap_or(u32::MAX);
     nodes.push(IndexNode {
         kind: node.kind,
-        span: start as u32..start as u32,
+        span: start32..start32,
         parent,
         first_significant: None,
     });
@@ -198,7 +203,13 @@ fn visit(
         match child {
             GreenChild::Node(inner) => {
                 let child_index = nodes.len();
-                offset = visit(nodes, inner, Some(index as u32), offset, text);
+                offset = visit(
+                    nodes,
+                    inner,
+                    Some(u32::try_from(index).unwrap_or(u32::MAX)),
+                    offset,
+                    text,
+                );
                 // A node's first significant token is the subtree's
                 // first: a pair inherits its name token from its key.
                 if nodes[index].first_significant.is_none() {
@@ -212,14 +223,17 @@ fn visit(
                 let slice = text.get(span.start..span.end).unwrap_or("");
                 let significant = slice.bytes().any(|byte| !byte.is_ascii_whitespace());
                 if significant && nodes[index].first_significant.is_none() {
-                    nodes[index].first_significant = Some(span.start as u32..span.end as u32);
+                    nodes[index].first_significant = Some(
+                        u32::try_from(span.start).unwrap_or(u32::MAX)
+                            ..u32::try_from(span.end).unwrap_or(u32::MAX),
+                    );
                 }
                 offset = span.end;
             }
         }
     }
     let end = u32::try_from(offset).unwrap_or(u32::MAX);
-    nodes[index].span = start as u32..end;
+    nodes[index].span = start32..end;
     offset
 }
 
