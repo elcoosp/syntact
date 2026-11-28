@@ -1,10 +1,15 @@
 //! Green/red trees with structural sharing (roadmap §7.6, rowan lineage,
 //! issue 008).
 //!
-//! Green nodes are immutable, position-independent trees (`GreenNode`):
-//! children + trivia, renderable byte-faithfully. [`TreeBuilder`] is the
-//! tree-sink side of [`crate::sink::Sink`]: it consumes the packed event
-//! stream plus a source and produces one root [`GreenNode`]. Trivia rides
+//! Green nodes are immutable trees (`GreenNode`): children + trivia,
+//! renderable byte-faithfully. Position-independence — §7.6's and
+//! ADR-004's interning substrate, where token leaves carry `text_len`
+//! and parents pre-carry child relative offsets — is the named §7.6
+//! gap: token leaves here carry absolute `Range<u32>`s, so the
+//! [`NodeCache`] slot is the interning seam, not a working dedup (see
+//! the `NodeCache` docs). [`TreeBuilder`] is the tree-sink side of
+//! [`crate::sink::Sink`]: it consumes the packed event stream plus a
+//! source and produces one root [`GreenNode`]. Trivia rides
 //! [`crate::sink::TriviaRecord`]s (ADR-008) — never token events.
 
 use std::ops::Range;
@@ -130,6 +135,14 @@ impl GreenNode {
 /// Interning cache for token kinds (cstree lineage): v0 keeps token leaves
 /// un-hashed (cheap) — the cache shape exists so the interning backend can
 /// slot in without touching the builder API.
+///
+/// This is the §7.6/ADR-004 named gap, not a working dedup: whole-node
+/// hash-consing needs position-independent green nodes (token leaves
+/// carrying `text_len`, parents pre-carrying child relative offsets —
+/// rowan's layout), while the current leaf carries an absolute
+/// `Range<u32>`, so equal-content nodes at different positions are
+/// structurally unequal. The builder consumes the cache through the
+/// stable signature so the dedup lands without an API break.
 #[derive(Debug, Default)]
 pub struct NodeCache {
     _private: (),
