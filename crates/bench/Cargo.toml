@@ -35,7 +35,7 @@ packs-sql.workspace = true
 packs-toml.workspace = true
 packs-typescript.workspace = true
 query.workspace = true
-runtime-core.workspace = true
+runtime-core = { workspace = true, features = ["rowan"] }
 salsa.workspace = true
 structural-index.workspace = true
 
@@ -60,7 +60,11 @@ name = "green_cursor"
 harness = false
 
 [[bench]]
-name = "generated_json"
+name = "interning"
+harness = false
+
+[[bench]]
+name = "rowan_view"
 harness = false
 
 [[bench]]
