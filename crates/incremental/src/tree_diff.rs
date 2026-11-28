@@ -376,27 +376,20 @@ fn compare_pair(
         (GreenChild::Node(o), GreenChild::Node(n)) => {
             compare(o, old_span, old_source, n, new_span, new_source, visitor)
         }
-        (
-            GreenChild::Token {
-                kind: old_kind,
-                range: old_range,
-            },
-            GreenChild::Token {
-                kind: new_kind,
-                range: new_range,
-            },
-        ) => {
+        (GreenChild::Token { kind: old_kind, .. }, GreenChild::Token { kind: new_kind, .. }) => {
             // Tokens compare by kind and text over each side's own
-            // source; the stored range is the token's authoritative span
-            // (what render and `token_ranges` report).
+            // source; the spans are derived from the walk's running
+            // cursors (leaves carry no position — the interned-tree
+            // contract), so a shared subtree compares correctly at every
+            // occurrence.
             let same = old_kind == new_kind
-                && token_text(old_source, old_range) == token_text(new_source, new_range);
+                && token_text(old_source, &old_span) == token_text(new_source, &new_span);
             let verdict = if same {
                 SubtreeVerdict::Matches
             } else {
                 SubtreeVerdict::Differs
             };
-            let flow = visitor.subtree(verdict, old_range.clone(), new_range.clone());
+            let flow = visitor.subtree(verdict, old_span, new_span);
             (flow, same)
         }
         // A node aligned against a token: no common structure to descend.
@@ -450,9 +443,10 @@ mod tree_diff_tests {
         GreenChild::Node(node(kind, children))
     }
 
-    /// A hand-built token leaf over an absolute source range.
-    fn tok(kind: u16, range: std::ops::Range<u32>) -> GreenChild {
-        GreenChild::Token { kind, range }
+    /// A hand-built token leaf (its `text_len` — the walk derives the
+    /// span).
+    fn tok(kind: u16, text_len: u32) -> GreenChild {
+        GreenChild::Token { kind, text_len }
     }
 
     /// A test visitor recording every classification event.
@@ -478,36 +472,36 @@ mod tree_diff_tests {
 
     #[test]
     fn identical_hand_built_trees_have_no_ranges() {
-        let old = node(0, vec![tok(1, 0..2), tok(2, 2..4)]);
-        let new = node(0, vec![tok(1, 0..2), tok(2, 2..4)]);
+        let old = node(0, vec![tok(1, 2), tok(2, 2)]);
+        let new = node(0, vec![tok(1, 2), tok(2, 2)]);
         assert_eq!(changed_tree_ranges(&old, "abcd", &new, "abcd"), vec![]);
     }
 
     #[test]
     fn token_text_change_marks_exactly_the_token() {
-        let old = node(0, vec![tok(1, 0..2), tok(2, 2..4)]);
-        let new = node(0, vec![tok(1, 0..2), tok(2, 2..4)]);
+        let old = node(0, vec![tok(1, 2), tok(2, 2)]);
+        let new = node(0, vec![tok(1, 2), tok(2, 2)]);
         assert_eq!(changed_tree_ranges(&old, "abcd", &new, "abXY"), vec![2..4]);
     }
 
     #[test]
     fn token_kind_change_marks_exactly_the_token() {
-        let old = node(0, vec![tok(1, 0..2), tok(2, 2..4)]);
-        let new = node(0, vec![tok(1, 0..2), tok(3, 2..4)]);
+        let old = node(0, vec![tok(1, 2), tok(2, 2)]);
+        let new = node(0, vec![tok(1, 2), tok(3, 2)]);
         assert_eq!(changed_tree_ranges(&old, "abcd", &new, "abcd"), vec![2..4]);
     }
 
     #[test]
     fn child_append_marks_the_appended_middle() {
-        let old = node(0, vec![tok(1, 0..2)]);
-        let new = node(0, vec![tok(1, 0..2), tok(2, 2..4)]);
+        let old = node(0, vec![tok(1, 2)]);
+        let new = node(0, vec![tok(1, 2), tok(2, 2)]);
         assert_eq!(changed_tree_ranges(&old, "ab", &new, "abxy"), vec![2..4]);
     }
 
     #[test]
     fn child_deletion_reports_no_new_bytes() {
-        let old = node(0, vec![tok(1, 0..2), tok(2, 2..4)]);
-        let new = node(0, vec![tok(1, 0..2)]);
+        let old = node(0, vec![tok(1, 2), tok(2, 2)]);
+        let new = node(0, vec![tok(1, 2)]);
         // The deletion's new middle is empty: nothing to invalidate in
         // the new tree, so the collector drops the empty span.
         assert_eq!(changed_tree_ranges(&old, "abcd", &new, "ab"), vec![]);
@@ -515,15 +509,15 @@ mod tree_diff_tests {
 
     #[test]
     fn mixed_child_pair_marks_the_new_child_span() {
-        let old = node(0, vec![tok(1, 0..2)]);
-        let new = node(0, vec![n(1, vec![tok(2, 0..2)])]);
+        let old = node(0, vec![tok(1, 2)]);
+        let new = node(0, vec![n(1, vec![tok(2, 2)])]);
         assert_eq!(changed_tree_ranges(&old, "ab", &new, "ab"), vec![0..2]);
     }
 
     #[test]
     fn error_flag_flip_refuses_the_whole_subtree() {
-        let old = node(0, vec![tok(1, 0..2)]);
-        let mut flagged = node(0, vec![tok(1, 0..2)]);
+        let old = node(0, vec![tok(1, 2)]);
+        let mut flagged = node(0, vec![tok(1, 2)]);
         let root = Arc::get_mut(&mut flagged).expect("hand-built root is unique");
         root.has_error = true;
         assert_eq!(changed_tree_ranges(&old, "ab", &flagged, "ab"), vec![0..2]);
@@ -531,36 +525,47 @@ mod tree_diff_tests {
 
     #[test]
     fn root_kind_mismatch_marks_the_whole_tree() {
-        let old = node(0, vec![tok(1, 0..2)]);
-        let new = node(7, vec![tok(1, 0..2)]);
+        let old = node(0, vec![tok(1, 2)]);
+        let new = node(7, vec![tok(1, 2)]);
         assert_eq!(changed_tree_ranges(&old, "ab", &new, "ab"), vec![0..2]);
     }
 
     #[test]
     fn adjacent_changed_tokens_coalesce() {
-        let old = node(0, vec![tok(1, 0..1), tok(2, 1..2)]);
-        let new = node(0, vec![tok(1, 0..1), tok(2, 1..2)]);
+        let old = node(0, vec![tok(1, 1), tok(2, 1)]);
+        let new = node(0, vec![tok(1, 1), tok(2, 1)]);
         assert_eq!(changed_tree_ranges(&old, "ab", &new, "xy"), vec![0..2]);
     }
 
     #[test]
-    fn shifted_tokens_match_by_text_not_position() {
-        // The inserted byte shifts the second token's range but its text
-        // survives: tokens compare by content, so drift produces no
-        // phantom change (real pack trees cover the gap with a trivia
-        // leaf, which is where the insertion is then reported).
-        let old = node(0, vec![tok(1, 0..1), tok(2, 1..2)]);
-        let new = node(0, vec![tok(1, 0..1), tok(2, 2..3)]);
-        assert_eq!(changed_tree_ranges(&old, "ab", &new, "aXb"), vec![]);
+    fn insertion_reports_at_the_gap_and_shifted_sibling() {
+        // The inserted byte shifts the second token's range: under
+        // derived positions the shift is expressed by SHAPE — the new
+        // tree carries the gap as an inserted leaf, so the report covers
+        // the gap AND the shifted sibling's new span, coalesced into one
+        // range (a superset is safe for invalidation; the sibling's text
+        // still matched where the pairs aligned pairwise).
+        let old = node(0, vec![tok(1, 1), tok(2, 1)]);
+        let new = node(0, vec![tok(1, 1), tok(9, 1), tok(2, 1)]);
+        assert_eq!(changed_tree_ranges(&old, "ab", &new, "aXb"), vec![1..3]);
+
+        // Identical shapes over identical content: no phantom change —
+        // equal-shape trees match by content, not position.
+        let same_old = node(0, vec![tok(1, 1), tok(2, 1)]);
+        let same_new = node(0, vec![tok(1, 1), tok(2, 1)]);
+        assert_eq!(
+            changed_tree_ranges(&same_old, "ab", &same_new, "ab"),
+            vec![]
+        );
     }
 
     #[test]
     fn nested_descend_reports_only_the_changed_leaf() {
-        // root { inner { tok(1, 0..1) } tok(2, 1..2) }: the inner leaf's
+        // root { inner { tok(1, 1) } tok(2, 1) }: the inner leaf's
         // text changes ("a" → "b"), the outer sibling survives untouched
         // — the report must cover only the leaf.
-        let old = node(0, vec![n(1, vec![tok(1, 0..1)]), tok(2, 1..2)]);
-        let new = node(0, vec![n(1, vec![tok(1, 0..1)]), tok(2, 1..2)]);
+        let old = node(0, vec![n(1, vec![tok(1, 1)]), tok(2, 1)]);
+        let new = node(0, vec![n(1, vec![tok(1, 1)]), tok(2, 1)]);
         assert_eq!(changed_tree_ranges(&old, "ab", &new, "bb"), vec![0..1]);
     }
 
@@ -587,8 +592,8 @@ mod tree_diff_tests {
         // Three sibling tokens over "abc" → "aXc": token 2 differs,
         // token 3 matches; breaking after the first Differs must halt
         // the walk with exactly that one range.
-        let old = node(0, vec![tok(1, 0..1), tok(2, 1..2), tok(3, 2..3)]);
-        let new = node(0, vec![tok(1, 0..1), tok(2, 1..2), tok(3, 2..3)]);
+        let old = node(0, vec![tok(1, 1), tok(2, 1), tok(3, 1)]);
+        let new = node(0, vec![tok(1, 1), tok(2, 1), tok(3, 1)]);
         let mut visitor = FirstFault(RangeCollector::new(), 0);
         let flow = diff_trees(&old, "abc", &new, "aXc", &mut visitor);
         assert_eq!(flow, std::ops::ControlFlow::Break(()));
@@ -598,8 +603,8 @@ mod tree_diff_tests {
 
     #[test]
     fn may_differ_precedes_the_children_events() {
-        let old = node(0, vec![n(1, vec![tok(1, 0..1)])]);
-        let new = node(0, vec![n(1, vec![tok(1, 0..1)])]);
+        let old = node(0, vec![n(1, vec![tok(1, 1)])]);
+        let new = node(0, vec![n(1, vec![tok(1, 1)])]);
         let mut log = Log::default();
         let flow = diff_trees(&old, "a", &new, "a", &mut log);
         assert_eq!(flow, std::ops::ControlFlow::Continue(()));
