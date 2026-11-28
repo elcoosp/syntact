@@ -36,7 +36,7 @@ fn root(token_range: Range<u32>) -> Arc<GreenNode> {
         has_error: false,
         children: vec![GreenChild::Token {
             kind: 7,
-            range: token_range,
+            text_len: token_range.end.saturating_sub(token_range.start),
         }],
     })
 }
