@@ -14,9 +14,16 @@ authors.workspace = true
 # enabled by default; run with `cargo test -p runtime-core --features loom`.
 [features]
 loom = ["dep:loom"]
+# The §7.6 rowan-compatible view: converts our interned green tree into
+# a rowan `GreenNode` (the ThinArc representation the rowan ecosystem
+# consumes). Opt-in so the kernel itself stays dependency-minimal; the
+# conversion is the thin wrapper (ADR-012).
+rowan = ["dep:rowan"]
 
 [dependencies]
 loom = { version = "0.7", optional = true }
+# The §7.6 rowan-compatible view target (feature-gated, see above).
+rowan = { workspace = true, optional = true }
 # The §7.8 downstream layer: derived data (symbols, scopes-lite, folds)
 # behind salsa tracked queries (ADR-012 "depend for: salsa").
 salsa.workspace = true
