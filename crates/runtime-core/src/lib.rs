@@ -28,6 +28,10 @@
 //!   symbols, folds, scopes-lite) behind durability-tiered file inputs —
 //!   cross-file invalidation comes from salsa revisions, not the tree
 //!   layer.
+//! - [`rowan`] — the §7.6 rowan-compatible view (crate feature `rowan`):
+//!   converts our interned green tree into a rowan `GreenNode` (the
+//!   `ThinArc` representation the rowan ecosystem consumes), kinds 1:1 and
+//!   byte-faithful text at derived per-occurrence offsets.
 //! - [`view`] — green-tree traversal: a [`view::GreenCursor`] and
 //!   [`view::WalkEvent`] iterator, plus the [`view::TreeView`] trait that
 //!   typed-view packs implement (roadmap §16.C.1 typed-views default).
@@ -38,6 +42,8 @@ pub mod input;
 pub mod partial;
 pub mod persistent;
 pub mod query;
+#[cfg(feature = "rowan")]
+pub mod rowan;
 pub mod sink;
 pub mod tree;
 pub mod view;
