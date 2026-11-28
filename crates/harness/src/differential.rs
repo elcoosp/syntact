@@ -27,22 +27,28 @@ pub enum ShapeStep {
 /// (`trivia_kind`).
 #[must_use]
 pub fn token_shape(tree: &GreenNode, trivia_kind: u16) -> Vec<ShapeStep> {
-    fn walk(node: &GreenNode, trivia: u16, out: &mut Vec<ShapeStep>) {
+    fn walk(node: &GreenNode, trivia: u16, start: u32, out: &mut Vec<ShapeStep>) {
         out.push(ShapeStep::Enter(node.kind));
+        // Token leaves carry no position; every emitted range derives
+        // from the running cursor (interned subtrees report each
+        // occurrence's own offsets).
+        let mut cursor = start;
         for child in &node.children {
             match child {
-                GreenChild::Node(sub) => walk(sub, trivia, out),
-                GreenChild::Token { kind, range } => {
+                GreenChild::Node(sub) => walk(sub, trivia, cursor, out),
+                GreenChild::Token { kind, text_len } => {
                     if *kind != trivia {
-                        out.push(ShapeStep::Token(*kind, range.clone()));
+                        let end = cursor.saturating_add(*text_len);
+                        out.push(ShapeStep::Token(*kind, cursor..end));
                     }
                 }
             }
+            cursor = cursor.saturating_add(child.text_len());
         }
         out.push(ShapeStep::Exit);
     }
     let mut out = Vec::new();
-    walk(tree, trivia_kind, &mut out);
+    walk(tree, trivia_kind, 0, &mut out);
     out
 }
 
