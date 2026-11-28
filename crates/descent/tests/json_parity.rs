@@ -239,22 +239,27 @@ enum ShapeStep {
 /// The full DFS shape of a green tree, trivia leaves (kind 14) skipped —
 /// trivia classification is pack policy, parity here is structure.
 fn shape(tree: &GreenNode) -> Vec<ShapeStep> {
-    fn walk(node: &GreenNode, out: &mut Vec<ShapeStep>) {
+    fn walk(node: &GreenNode, out: &mut Vec<ShapeStep>, start: u32) {
         out.push(ShapeStep::Enter(node.kind));
+        // Leaves carry no position; every emitted range derives from the
+        // running cursor (interned subtrees report per-occurrence spans).
+        let mut cursor = start;
         for child in &node.children {
             match child {
-                GreenChild::Node(sub) => walk(sub, out),
-                GreenChild::Token { kind, range } => {
+                GreenChild::Node(sub) => walk(sub, out, cursor),
+                GreenChild::Token { kind, text_len } => {
                     if *kind != tk::WS {
-                        out.push(ShapeStep::Token(*kind, range.clone()));
+                        let end = cursor.saturating_add(*text_len);
+                        out.push(ShapeStep::Token(*kind, cursor..end));
                     }
                 }
             }
+            cursor = cursor.saturating_add(child.text_len());
         }
         out.push(ShapeStep::Exit);
     }
     let mut out = Vec::new();
-    walk(tree, &mut out);
+    walk(tree, &mut out, 0);
     out
 }
 
