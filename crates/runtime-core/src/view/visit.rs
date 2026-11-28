@@ -72,26 +72,37 @@ pub trait Visitor {
 ///     fn enter(&mut self, _n: &GreenNode) -> ControlFlow<()> { self.nodes += 1; ControlFlow::Continue(()) }
 ///     fn token(&mut self, _k: u16, _r: std::ops::Range<u32>) -> ControlFlow<()> { self.tokens += 1; ControlFlow::Continue(()) }
 /// }
-/// let leaf = Arc::new(GreenNode { kind: 1, text_len: 2, has_error: false, children: vec![GreenChild::Token { kind: 10, range: 0..2 }] });
-/// let root = Arc::new(GreenNode { kind: 0, text_len: 3, has_error: false, children: vec![GreenChild::Node(leaf), GreenChild::Token { kind: 20, range: 2..3 }] });
+/// let leaf = Arc::new(GreenNode { kind: 1, text_len: 2, has_error: false, children: vec![GreenChild::Token { kind: 10, text_len: 2 }] });
+/// let root = Arc::new(GreenNode { kind: 0, text_len: 3, has_error: false, children: vec![GreenChild::Node(leaf), GreenChild::Token { kind: 20, text_len: 1 }] });
 /// let mut c = Counter { nodes: 0, tokens: 0 };
 /// visit(&root, &mut c);
 /// assert_eq!(c.nodes, 2); // root + leaf
 /// assert_eq!(c.tokens, 2);
 /// ```
 pub fn visit<V: Visitor + ?Sized>(root: &Arc<GreenNode>, visitor: &mut V) -> ControlFlow<()> {
-    visit_node(root, visitor)
+    visit_node(root, 0, visitor)
 }
 
 /// Recursive driver over a borrowed node (the `Arc` entry point unwraps
-/// once; recursion borrows children directly).
-fn visit_node<V: Visitor + ?Sized>(node: &GreenNode, visitor: &mut V) -> ControlFlow<()> {
+/// once; recursion borrows children directly). `start` is the node's
+/// absolute offset — token leaves carry no position, so each `token`
+/// callback range is derived from the running cursor.
+fn visit_node<V: Visitor + ?Sized>(
+    node: &GreenNode,
+    start: u32,
+    visitor: &mut V,
+) -> ControlFlow<()> {
     visitor.enter(node)?;
+    let mut cursor = start;
     for child in &node.children {
         match child {
-            GreenChild::Node(n) => visit_node(n, visitor)?,
-            GreenChild::Token { kind, range } => visitor.token(*kind, range.clone())?,
+            GreenChild::Node(n) => visit_node(n, cursor, visitor)?,
+            GreenChild::Token { kind, text_len } => {
+                let end = cursor.saturating_add(*text_len);
+                visitor.token(*kind, cursor..end)?;
+            }
         }
+        cursor = cursor.saturating_add(child.text_len());
     }
     visitor.leave(node)
 }
@@ -110,7 +121,7 @@ mod tests {
             has_error: false,
             children: vec![GreenChild::Token {
                 kind: 10,
-                range: 0..2,
+                text_len: 2,
             }],
         });
         Arc::new(GreenNode {
@@ -121,7 +132,7 @@ mod tests {
                 GreenChild::Node(inner),
                 GreenChild::Token {
                     kind: 20,
-                    range: 2..3,
+                    text_len: 1,
                 },
             ],
         })
@@ -231,7 +242,7 @@ mod tests {
             has_error: false,
             children: vec![GreenChild::Token {
                 kind: 9,
-                range: 0..1,
+                text_len: 1,
             }],
         });
         let a = Arc::new(GreenNode {
@@ -242,7 +253,7 @@ mod tests {
                 GreenChild::Node(leaf_b),
                 GreenChild::Token {
                     kind: 8,
-                    range: 1..2,
+                    text_len: 1,
                 },
             ],
         });
@@ -254,7 +265,7 @@ mod tests {
                 GreenChild::Node(a),
                 GreenChild::Token {
                     kind: 7,
-                    range: 2..3,
+                    text_len: 1,
                 },
             ],
         });
