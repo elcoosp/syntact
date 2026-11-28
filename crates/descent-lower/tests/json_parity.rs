@@ -180,23 +180,29 @@ fn named_shape(tree: &GreenNode, grammar: &Grammar, lowered: &Lowered, trivia: &
         grammar: &Grammar,
         lowered: &Lowered,
         trivia: &str,
+        start: u32,
     ) {
         out.push(Step::Enter(name_of_rule_kind(node.kind, grammar, lowered)));
+        // Leaves carry no position; every emitted range derives from the
+        // running cursor (interned subtrees report per-occurrence spans).
+        let mut cursor = start;
         for child in &node.children {
             match child {
-                GreenChild::Node(sub) => walk(sub, out, grammar, lowered, trivia),
-                GreenChild::Token { kind, range } => {
+                GreenChild::Node(sub) => walk(sub, out, grammar, lowered, trivia, cursor),
+                GreenChild::Token { kind, text_len } => {
                     let name = name_of_token_kind(*kind, grammar, lowered);
                     if name != trivia {
-                        out.push(Step::Token(name, range.clone()));
+                        let end = cursor.saturating_add(*text_len);
+                        out.push(Step::Token(name, cursor..end));
                     }
                 }
             }
+            cursor = cursor.saturating_add(child.text_len());
         }
         out.push(Step::Exit);
     }
     let mut out = Vec::new();
-    walk(tree, &mut out, grammar, lowered, trivia);
+    walk(tree, &mut out, grammar, lowered, trivia, 0);
     out
 }
 
@@ -226,22 +232,25 @@ fn reference_name(kind: u16) -> &'static str {
 }
 
 fn reference_shape(tree: &GreenNode) -> Vec<Step> {
-    fn walk(node: &GreenNode, out: &mut Vec<Step>) {
+    fn walk(node: &GreenNode, out: &mut Vec<Step>, start: u32) {
         out.push(Step::Enter(reference_name(node.kind).to_owned()));
+        let mut cursor = start;
         for child in &node.children {
             match child {
-                GreenChild::Node(sub) => walk(sub, out),
-                GreenChild::Token { kind, range } => {
+                GreenChild::Node(sub) => walk(sub, out, cursor),
+                GreenChild::Token { kind, text_len } => {
                     if reference_name(*kind) != "ws" {
-                        out.push(Step::Token(reference_name(*kind).to_owned(), range.clone()));
+                        let end = cursor.saturating_add(*text_len);
+                        out.push(Step::Token(reference_name(*kind).to_owned(), cursor..end));
                     }
                 }
             }
+            cursor = cursor.saturating_add(child.text_len());
         }
         out.push(Step::Exit);
     }
     let mut out = Vec::new();
-    walk(tree, &mut out);
+    walk(tree, &mut out, 0);
     out
 }
 
