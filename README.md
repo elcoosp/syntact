@@ -232,3 +232,6 @@ queries, recovery — read [the book](docs/book/SUMMARY.md).
   covers and the frozen inventory that enforces it.
 - [`crates/cli/src/lib.rs`](crates/cli/src/lib.rs) — the CLI is a pure function from arguments to exit
   codes, so integration tests drive the same entry point you do.
+- [Contributing](CONTRIBUTING.md) and [Security policy](SECURITY.md) — the gates a change must pass,
+  the frozen-API and diff-stability conventions, and how to report vulnerabilities; the license
+  texts live in [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
