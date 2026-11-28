@@ -427,7 +427,7 @@ mod tests {
                     GreenChild::Node(shared_leaf.clone()),
                     GreenChild::Token {
                         kind: 2,
-                        range: 2..4,
+                        text_len: 2,
                     },
                 ],
             });
@@ -439,7 +439,7 @@ mod tests {
                     GreenChild::Node(shared_leaf.clone()),
                     GreenChild::Token {
                         kind: 3,
-                        range: 4..6,
+                        text_len: 2,
                     },
                 ],
             });
