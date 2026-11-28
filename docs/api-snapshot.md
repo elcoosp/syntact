@@ -21,12 +21,78 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 
 ## crates/cli
 
+- src/bench.rs: pub struct Doc {
+- src/bench.rs: pub name: String,
+- src/bench.rs: pub source: String,
+- src/bench.rs: pub struct Budget {
+- src/bench.rs: pub id: &'static str,
+- src/bench.rs: pub label: &'static str,
+- src/bench.rs: pub unit: &'static str,
+- src/bench.rs: pub limit: f64,
+- src/bench.rs: pub applies_to: &'static [&'static str],
+- src/bench.rs: pub struct DocReport {
+- src/bench.rs: pub name: String,
+- src/bench.rs: pub bytes: u64,
+- src/bench.rs: pub tokens: u64,
+- src/bench.rs: pub nodes: u64,
+- src/bench.rs: pub parse_ns_per_byte: f64,
+- src/bench.rs: pub tree_ns_per_node: Option<f64>,
+- src/bench.rs: pub lossless: bool,
+- src/bench.rs: pub struct BudgetVerdict {
+- src/bench.rs: pub id: String,
+- src/bench.rs: pub label: String,
+- src/bench.rs: pub unit: String,
+- src/bench.rs: pub limit: f64,
+- src/bench.rs: pub measured: Option<f64>,
+- src/bench.rs: pub pass: Option<bool>,
+- src/bench.rs: pub struct Delta {
+- src/bench.rs: pub name: String,
+- src/bench.rs: pub baseline_ns_per_byte: f64,
+- src/bench.rs: pub current_ns_per_byte: f64,
+- src/bench.rs: pub delta_pct: f64,
+- src/bench.rs: pub struct Report {
+- src/bench.rs: pub pack: String,
+- src/bench.rs: pub iters: u32,
+- src/bench.rs: pub gated: bool,
+- src/bench.rs: pub documents: Vec<DocReport>,
+- src/bench.rs: pub budgets: Vec<BudgetVerdict>,
+- src/bench.rs: pub deltas: Vec<Delta>,
+- src/bench.rs: pub fn plan_budgets() -> Vec<Budget> {
+- src/bench.rs: pub fn median_ns(runs: &[Duration]) -> u128 {
+- src/bench.rs: pub fn measure(entry: &PackEntry, docs: &[Doc], iters: u32) -> Report {
+- src/bench.rs: pub fn evaluate(measured: &Report, budgets: &[Budget], gate: bool) -> Report {
+- src/bench.rs: pub fn render_json(report: &Report) -> String {
+- src/bench.rs: pub fn render_text(report: &Report) -> String {
+- src/bench.rs: pub fn save_baseline(report: &Report, dir: &Path) -> Result<String, String> {
+- src/bench.rs: pub fn load_baseline(path: &Path) -> Result<Report, String> {
+- src/bench.rs: pub fn compare(current: &Report, baseline: &Report) -> Vec<Delta> {
+- src/fuzz.rs: pub struct Doc {
+- src/fuzz.rs: pub name: String,
+- src/fuzz.rs: pub source: String,
+- src/fuzz.rs: pub struct Violation {
+- src/fuzz.rs: pub invariant: String,
+- src/fuzz.rs: pub seed: String,
+- src/fuzz.rs: pub case: u32,
+- src/fuzz.rs: pub detail: String,
+- src/fuzz.rs: pub struct FuzzReport {
+- src/fuzz.rs: pub pack: String,
+- src/fuzz.rs: pub seed: u64,
+- src/fuzz.rs: pub cases: u32,
+- src/fuzz.rs: pub docs: usize,
+- src/fuzz.rs: pub mutants: u32,
+- src/fuzz.rs: pub checks: Vec<(String, usize)>,
+- src/fuzz.rs: pub violations: Vec<Violation>,
+- src/fuzz.rs: pub fn run(entry: &PackEntry, docs: &[Doc], cases: u32, seed: u64) -> FuzzReport {
+- src/fuzz.rs: pub fn render_text(report: &FuzzReport) -> String {
+- src/fuzz.rs: pub fn render_json(report: &FuzzReport) -> String {
 - src/import.rs: pub struct Imported {
 - src/import.rs: pub kdl: String,
 - src/import.rs: pub report: ImportReport,
 - src/import.rs: pub enum ImportCommandError {
 - src/import.rs: pub fn import_document(source: &str) -> Result<Imported, ImportCommandError> {
 - src/import.rs: pub fn render_json(report: &ImportReport) -> String {
+- src/lib.rs: pub mod bench;
+- src/lib.rs: pub mod fuzz;
 - src/lib.rs: pub mod import;
 - src/lib.rs: pub mod pgo;
 - src/lib.rs: pub mod testall;
