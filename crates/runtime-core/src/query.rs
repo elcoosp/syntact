@@ -217,9 +217,12 @@ fn visit(
                     nodes[index].first_significant = inherited;
                 }
             }
-            GreenChild::Token { range, .. } => {
-                let span =
-                    (range.start as usize).min(text.len())..(range.end as usize).min(text.len());
+            GreenChild::Token { text_len, .. } => {
+                // Leaves carry no position: the span derives from the
+                // running cursor (the interned-tree contract).
+                let start32 = u32::try_from(offset).unwrap_or(u32::MAX);
+                let end32 = start32.saturating_add(*text_len);
+                let span = (start32 as usize).min(text.len())..(end32 as usize).min(text.len());
                 let slice = text.get(span.start..span.end).unwrap_or("");
                 let significant = slice.bytes().any(|byte| !byte.is_ascii_whitespace());
                 if significant && nodes[index].first_significant.is_none() {
