@@ -484,6 +484,7 @@ dependencies = [
  "codegen-rust",
  "descent-lower",
  "gir-syntax",
+ "incremental",
  "lexgen",
  "runtime-core",
 ]
