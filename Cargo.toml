@@ -118,6 +118,7 @@ packs-markdown = { path = "packs/markdown" }
 
 # External
 kdl = "6.7.1"
+rowan = "0.16.1"
 miette = "7.6.0"
 memchr = "2.8.3"
 ropey = "1.6.1"
