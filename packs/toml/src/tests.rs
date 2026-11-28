@@ -62,22 +62,27 @@ fn tree_for(source: &str) -> Arc<GreenNode> {
     crate::parse(source).expect("tree integration never fails structurally")
 }
 
-/// DFS shape of non-trivia tokens (kind, range).
-fn token_shape(tree: &GreenNode) -> Vec<(u16, Range<u32>)> {
-    fn walk(node: &GreenNode, out: &mut Vec<(u16, Range<u32>)>) {
+/// DFS shape of non-trivia tokens (kind, range), anchored at `start` —
+/// the subtree's own absolute offset (0 for the root).
+fn token_shape(tree: &GreenNode, start: u32) -> Vec<(u16, Range<u32>)> {
+    fn walk(node: &GreenNode, out: &mut Vec<(u16, Range<u32>)>, start: u32) {
+        // Leaves carry no position; ranges derive from the running cursor.
+        let mut cursor = start;
         for child in &node.children {
             match child {
-                GreenChild::Node(sub) => walk(sub, out),
-                GreenChild::Token { kind, range } => {
+                GreenChild::Node(sub) => walk(sub, out, cursor),
+                GreenChild::Token { kind, text_len } => {
                     if *kind != tk::WHITESPACE && *kind != tk::COMMENT {
-                        out.push((*kind, range.clone()));
+                        let end = cursor.saturating_add(*text_len);
+                        out.push((*kind, cursor..end));
                     }
                 }
             }
+            cursor = cursor.saturating_add(child.text_len());
         }
     }
     let mut out = Vec::new();
-    walk(tree, &mut out);
+    walk(tree, &mut out, start);
     out
 }
 
@@ -164,7 +169,7 @@ fn node_kinds(node: &GreenNode, out: &mut Vec<u16>) {
 fn document_shape_has_tables_and_pairs() {
     let source = "[table]\nx = 1\n[[aot]]\ny = [1, { z = true }]";
     let tree = tree_for(source);
-    let shape = token_shape(&tree);
+    let shape = token_shape(&tree, 0);
     // Key kinds appear in DFS order; spot-check the structural tokens.
     let kinds_seen: Vec<u16> = shape.iter().map(|(k, _)| *k).collect();
     assert!(kinds_seen.contains(&tk::LDOUBLE), "array-of-tables header");
