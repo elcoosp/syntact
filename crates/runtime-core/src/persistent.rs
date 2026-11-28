@@ -274,6 +274,13 @@ pub fn parallel_query(tokens: &[(u16, Range<u32>)], wanted: u16, workers: usize)
 ///
 /// `workers = 0` resolves to [`std::thread::available_parallelism`];
 /// any count caps at the chunk count (never more workers than work).
+///
+/// # Panics
+///
+/// Only if a worker thread panicked inside `scan`; `std::thread::Scope`
+/// re-raises it on `join` — the scan predicate is caller-supplied and
+/// expected to be total, so this documents the contract rather than a
+/// reachable failure in this crate's own code.
 pub fn parallel_query_with<F>(tokens: &[(u16, Range<u32>)], scan: F, workers: usize) -> Vec<Hit>
 where
     F: Fn(u16) -> bool + Sync,
