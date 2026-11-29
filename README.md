@@ -113,7 +113,12 @@ fn main() {
   sets to a CPCT+-shaped repair planner that uses a work budget instead of a wall clock; repairs apply as
   grammar-derived sync sets and wrap damage in `ERROR` nodes. `syntact trace` prints the repair ops per region.
 - **Incremental reparsing.** The reuse engine relexes only the damaged margin window on single-token edits
-  and guarantees a result indistinguishable from a fresh lex of the new source.
+  and guarantees a result indistinguishable from a fresh lex of the new source. The §7.7 state gate consumes
+  the ADR-005 parse-state stamps: every survivor's recorded shadow-automaton state must match a fresh walk,
+  so grammar-revision drift refuses reuse instead of trusting stale annotations.
+- **Embedded-language injection.** The pack registry switches Markdown code-fence regions to the pack their
+  info string names (§16.C.2's per-region grammar switch): each region parses with its own lossless parser in
+  its own kind space, and unregistered languages stay host text.
 - **Queries over the same stream.** A tree-sitter-shaped query compiler and streaming matcher bind captures
   against any pack: `(pair (string) @key (number) @val)` compiles once and matches a packed event stream.
 - **Two language servers, one binary.** `syntact lsp` serves `.gir` grammar authoring (completion, hover,
