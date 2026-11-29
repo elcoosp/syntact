@@ -118,7 +118,10 @@ fn main() {
   so grammar-revision drift refuses reuse instead of trusting stale annotations.
 - **Embedded-language injection.** The pack registry switches Markdown code-fence regions to the pack their
   info string names (§16.C.2's per-region grammar switch): each region parses with its own lossless parser in
-  its own kind space, and unregistered languages stay host text.
+  its own kind space, and unregistered languages stay host text. The context-hash half is wired too: a
+  region's incremental reparse is keyed on the pack the switch resolved (`ContextHash::region` + the engine's
+  region gate), so a fence retyped to another pack refuses region reuse across the kind-space switch — lezer's
+  strict context-hash discipline (§2.8) — while equal keys reuse the stream like the plain edit.
 - **Queries over the same stream.** A tree-sitter-shaped query compiler and streaming matcher bind captures
   against any pack: `(pair (string) @key (number) @val)` compiles once and matches a packed event stream.
 - **Two language servers, one binary.** `syntact lsp` serves `.gir` grammar authoring (completion, hover,
