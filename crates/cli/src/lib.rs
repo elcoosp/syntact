@@ -41,6 +41,11 @@
 //!   oracle (roadmap §7.4 "Cross-backend oracle", §11.1 #4): descent vs
 //!   the table-driven LR(1) driver over the corpus; the backends must
 //!   agree on every document (`--json` for machine-readable output).
+//! - `playground [--host H] [--port P] [--max-request N]` — the local
+//!   playground web UI (roadmap §9.1 row 10, issue 038): serve the
+//!   registry-backed parse service (`GET /packs`, `POST /parse`) on a
+//!   bound listener until stopped; the CLI consumer of the
+//!   playground-server crate.
 //!
 //! [`run`] is a pure function from arguments to an exit code, so the
 //! integration tests drive it directly.
@@ -56,6 +61,7 @@ pub mod bench;
 pub mod fuzz;
 pub mod import;
 pub mod pgo;
+pub mod playground;
 pub mod testall;
 pub mod trace;
 
@@ -235,6 +241,25 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Serve the local playground parse service (roadmap §9.1 row 10,
+    /// issue 038): bind `--host`:`--port`, print the ready banner, and
+    /// serve `GET /packs` + `POST /parse` through the shared pack
+    /// registry until stopped — the CLI consumer of the
+    /// playground-server crate.
+    Playground {
+        /// Bind address (loopback — a local web UI, not a daemon).
+        #[arg(long, default_value_t = playground::DEFAULT_HOST.to_owned())]
+        host: String,
+        /// Bind port (`0` picks a free port; the banner reports it).
+        #[arg(long, default_value_t = playground::DEFAULT_PORT)]
+        port: u16,
+        /// Maximum accepted request `Content-Length` (413 beyond).
+        #[arg(long, default_value_t = playground::DEFAULT_MAX_REQUEST)]
+        max_request: usize,
+        /// Print the ready banner as JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// Exit codes: 0 ok, 1 negative verdict, 2 usage/IO error.
@@ -303,6 +328,12 @@ where
             files,
             json,
         } => cmd_testall(&grammar, &files, json),
+        Command::Playground {
+            host,
+            port,
+            max_request,
+            json,
+        } => playground::run(&host, port, max_request, json),
     })
 }
 
@@ -1036,6 +1067,55 @@ mod tests {
         match cli.command {
             Command::PackLsp { max_message } => assert_eq!(max_message, 2048),
             _ => panic!("expected the pack-lsp subcommand"),
+        }
+    }
+
+    #[test]
+    fn playground_subcommand_parses_with_defaults() {
+        let cli = Cli::try_parse_from(["syntact", "playground"]).expect("parses");
+        match cli.command {
+            Command::Playground {
+                host,
+                port,
+                max_request,
+                json,
+            } => {
+                assert_eq!(host, playground::DEFAULT_HOST);
+                assert_eq!(port, playground::DEFAULT_PORT);
+                assert_eq!(max_request, playground::DEFAULT_MAX_REQUEST);
+                assert!(!json);
+            }
+            _ => panic!("expected the playground subcommand"),
+        }
+    }
+
+    #[test]
+    fn playground_subcommand_accepts_overrides() {
+        let cli = Cli::try_parse_from([
+            "syntact",
+            "playground",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8080",
+            "--max-request",
+            "1024",
+            "--json",
+        ])
+        .expect("parses");
+        match cli.command {
+            Command::Playground {
+                host,
+                port,
+                max_request,
+                json,
+            } => {
+                assert_eq!(host, "0.0.0.0");
+                assert_eq!(port, 8080);
+                assert_eq!(max_request, 1024);
+                assert!(json);
+            }
+            _ => panic!("expected the playground subcommand"),
         }
     }
 }
