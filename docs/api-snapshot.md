@@ -95,6 +95,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod fuzz;
 - src/lib.rs: pub mod import;
 - src/lib.rs: pub mod pgo;
+- src/lib.rs: pub mod playground;
 - src/lib.rs: pub mod testall;
 - src/lib.rs: pub mod trace;
 - src/lib.rs: pub struct Cli {
@@ -119,6 +120,14 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/pgo.rs: pub fn plan(pack: &str, corpus: &[String], out_dir: &str) -> Result<PgoPlan, PgoError> {
 - src/pgo.rs: pub fn emit(plan: &PgoPlan) -> std::io::Result<PgoArtifacts> {
 - src/pgo.rs: pub fn render_json(plan: &PgoPlan) -> String {
+- src/playground.rs: pub const DEFAULT_HOST: &str = "127.0.0.1";
+- src/playground.rs: pub const DEFAULT_PORT: u16 = 0;
+- src/playground.rs: pub const DEFAULT_MAX_REQUEST: usize = 64 * 1024;
+- src/playground.rs: pub const DEFAULT_POLL: Duration = Duration::from_millis(20);
+- src/playground.rs: pub fn bind(host: &str, port: u16) -> std::io::Result<TcpListener> {
+- src/playground.rs: pub fn serve(
+- src/playground.rs: pub fn ready_banner(addr: SocketAddr, packs: usize, json: bool) -> String {
+- src/playground.rs: pub fn run(host: &str, port: u16, max_request: usize, json: bool) -> i32 {
 - src/testall.rs: pub struct CorpusDoc {
 - src/testall.rs: pub name: String,
 - src/testall.rs: pub source: String,
