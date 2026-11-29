@@ -65,8 +65,12 @@ impl GreenChild {
     }
 }
 
+/// The unstamped parse state: a node whose parse began in no recorded
+/// state (hand-built trees, tokenless regions, unstamped feeds).
+pub const PARSE_STATE_NONE: u32 = u32::MAX;
+
 /// An immutable green node: kind, accumulated text length, children.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct GreenNode {
     /// Node kind.
     pub kind: crate::NodeKind,
@@ -76,7 +80,33 @@ pub struct GreenNode {
     pub has_error: bool,
     /// Children in DFS order (trivia leaves interleaved per ADR-008).
     pub children: Vec<GreenChild>,
+    /// The LR state this node's parse began in — the pre-shift state of
+    /// its first token (roadmap §7.6's `parse_state` header field, the
+    /// §7.4 stamp; ADR-005's per-node reuse contract). Derived off the
+    /// descent hot path by `lr_shadow::stamp::shift_states` and applied
+    /// through [`crate::sink::Sink::enter_state`] /
+    /// [`crate::sink::drive_sink_with_states`]; [`PARSE_STATE_NONE`] is
+    /// the unstamped sentinel. NOT part of the content identity —
+    /// equality and interning ignore it (ADR-004's content sharing is
+    /// unaffected): a state mismatch can only ever *reject* reuse, so a
+    /// shared instance keeping the canonical state stays sound.
+    pub parse_state: u32,
 }
+
+impl PartialEq for GreenNode {
+    /// Content equality: `parse_state` is reuse metadata, not content —
+    /// equal-content subtrees stay equal whatever their states (the
+    /// interning contract, ADR-004; the state rides the canonical
+    /// instance).
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.text_len == other.text_len
+            && self.has_error == other.has_error
+            && self.children == other.children
+    }
+}
+
+impl Eq for GreenNode {}
 
 impl GreenNode {
     /// Render byte-faithfully: concatenating every token leaf's source
@@ -460,6 +490,9 @@ struct OpenNode {
     wide: bool,
     /// Error flag (set by ERROR tokens and error events).
     has_error: bool,
+    /// The parse state stamped on this frame (the §7.4/ADR-005 contract,
+    /// via [`Sink::enter_state`]); [`PARSE_STATE_NONE`] while unstamped.
+    parse_state: u32,
 }
 
 /// The tree-building sink: consumes packed steps + trivia records and
@@ -550,6 +583,7 @@ impl<'s> TreeBuilder<'s> {
             staged,
             wide,
             mut has_error,
+            parse_state,
         } = frame;
         // Single pass: text length and error flag in one scan (exit is
         // the hottest sink path — every node pays it once).
@@ -563,6 +597,7 @@ impl<'s> TreeBuilder<'s> {
             text_len,
             has_error,
             children,
+            parse_state,
         });
         if wide || fresh.children.len() > INTERN_MAX_CHILDREN {
             return fresh; // cutoff: neither hit nor miss
@@ -632,7 +667,17 @@ impl Sink for TreeBuilder<'_> {
             staged: 0,
             wide: false,
             has_error: false,
+            parse_state: PARSE_STATE_NONE,
         });
+    }
+
+    fn enter_state(&mut self, parse_state: u32) {
+        // The drive calls this exactly once per enter, with the state the
+        // node's parse began in (§7.4/ADR-005). An empty stack is the
+        // same defensive tolerance `exit` extends to invalid streams.
+        if let Some(frame) = self.stack.last_mut() {
+            frame.parse_state = parse_state;
+        }
     }
 
     fn exit(&mut self) {
