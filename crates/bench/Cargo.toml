@@ -125,6 +125,10 @@ name = "code_regions"
 harness = false
 
 [[bench]]
+name = "region_reuse"
+harness = false
+
+[[bench]]
 name = "token_class"
 harness = false
 
