@@ -686,6 +686,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/engine.rs: pub parse: F,
 - src/engine.rs: pub struct ContextHash(pub u64);
 - src/engine.rs: pub fn around(tokens: &[(u16, Range<u32>)], source: &str, index: usize) -> Option<Self> {
+- src/engine.rs: pub fn region(language: &str) -> Self {
 - src/engine.rs: pub struct ReuseCursor {
 - src/engine.rs: pub index: usize,
 - src/engine.rs: pub context: ContextHash,
@@ -706,6 +707,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/engine.rs: pub fn incremental_edit(
 - src/engine.rs: pub fn incremental_edit_with_brackets(
 - src/engine.rs: pub fn incremental_edit_with_states(
+- src/engine.rs: pub fn incremental_edit_with_region(
 - src/engine.rs: pub fn shift_range(range: &Range<u32>, delta: i64) -> Range<u32> {
 - src/engine.rs: pub fn reused_subtree_bytes(tokens: &[(u16, Range<u32>)], changed: &[Range<usize>]) -> usize {
 - src/lib.rs: pub mod diff;
