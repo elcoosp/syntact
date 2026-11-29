@@ -379,6 +379,7 @@ mod tests {
             assert!(handle.current().is_none());
             // Version 1.
             let root1 = Arc::new(GreenNode {
+                parse_state: crate::tree::PARSE_STATE_NONE,
                 kind: 0,
                 text_len: 4,
                 has_error: false,
@@ -388,6 +389,7 @@ mod tests {
             assert_eq!(handle.version(), 1);
             // Version 2.
             let root2 = Arc::new(GreenNode {
+                parse_state: crate::tree::PARSE_STATE_NONE,
                 kind: 0,
                 text_len: 6,
                 has_error: false,
@@ -411,6 +413,7 @@ mod tests {
             // not).
             let leaf = || -> std::sync::Arc<GreenNode> {
                 std::sync::Arc::new(GreenNode {
+                    parse_state: crate::tree::PARSE_STATE_NONE,
                     kind: 1,
                     text_len: 2,
                     has_error: false,
@@ -420,6 +423,7 @@ mod tests {
             // Old and new share the SAME leaf Arc.
             let shared_leaf = leaf();
             let old = Arc::new(GreenNode {
+                parse_state: crate::tree::PARSE_STATE_NONE,
                 kind: 0,
                 text_len: 4,
                 has_error: false,
@@ -432,6 +436,7 @@ mod tests {
                 ],
             });
             let new = Arc::new(GreenNode {
+                parse_state: crate::tree::PARSE_STATE_NONE,
                 kind: 0,
                 text_len: 6,
                 has_error: false,
