@@ -235,8 +235,8 @@ pub fn walk(root: &Arc<GreenNode>) -> impl Iterator<Item = WalkEvent<'_>> + '_ {
 /// use runtime_core::view::node_span;
 /// use std::sync::Arc;
 ///
-/// let leaf = Arc::new(GreenNode { kind: 1, text_len: 3, has_error: false, children: Vec::new() });
-/// let root = GreenNode {
+/// let leaf = Arc::new(GreenNode { parse_state: runtime_core::tree::PARSE_STATE_NONE, kind: 1, text_len: 3, has_error: false, children: Vec::new() });
+/// let root = GreenNode { parse_state: runtime_core::tree::PARSE_STATE_NONE,
 ///     kind: 0, text_len: 3, has_error: false,
 ///     children: vec![GreenChild::Node(leaf.clone())],
 /// };
@@ -322,6 +322,7 @@ mod view_tests {
     /// `text_len`; the ranges above are the derived positions).
     fn sample() -> Arc<GreenNode> {
         let inner = Arc::new(GreenNode {
+            parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 1,
             text_len: 2,
             has_error: false,
@@ -331,6 +332,7 @@ mod view_tests {
             }],
         });
         Arc::new(GreenNode {
+            parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 0,
             text_len: 3,
             has_error: false,
@@ -383,6 +385,7 @@ mod view_tests {
     #[test]
     fn walk_handles_empty_root() {
         let root = Arc::new(GreenNode {
+            parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 7,
             text_len: 0,
             has_error: false,
@@ -398,6 +401,7 @@ mod view_tests {
     fn walk_handles_token_only_root() {
         // A root whose only child is a token leaf.
         let root = Arc::new(GreenNode {
+            parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 0,
             text_len: 4,
             has_error: false,
@@ -440,6 +444,7 @@ mod view_tests {
     fn node_span_none_for_unrelated_tree() {
         let root = sample();
         let foreign = GreenNode {
+            parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 99,
             text_len: 1,
             has_error: false,
@@ -460,6 +465,7 @@ mod view_tests {
     fn cursor_drives_a_deeper_tree_without_loss() {
         // root(0) { a(1) { b(2) { tok(9, 0..1) } tok(8, 1..2) } tok(7, 2..3) }
         let leaf_b = Arc::new(GreenNode {
+            parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 2,
             text_len: 1,
             has_error: false,
@@ -469,6 +475,7 @@ mod view_tests {
             }],
         });
         let a = Arc::new(GreenNode {
+            parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 1,
             text_len: 2,
             has_error: false,
@@ -481,6 +488,7 @@ mod view_tests {
             ],
         });
         let root = Arc::new(GreenNode {
+            parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 0,
             text_len: 3,
             has_error: false,
