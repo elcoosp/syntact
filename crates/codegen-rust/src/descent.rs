@@ -532,7 +532,7 @@ fn incremental_rs(lowered: &Lowered, grammar_name: &str, grammar_version: &str) 
     let mut s = String::new();
     s.push_str(&banner);
     s.push_str("//! Generated incremental seam (roadmap §7.7): the reuse engine wired\n");
-    s.push_str("//! over this crate's clean-feed token stream ([`scanner::feed`] —\n");
+    s.push_str("//! over this crate's clean-feed token stream ([`crate::scanner::feed`] —\n");
     s.push_str("//! trivia dropped, unmatched characters riding the bad sentinel, the\n");
     s.push_str("//! exact contract the engine expects). [`incremental_edit`] runs the\n");
     s.push_str("//! margin-window fast path; [`incremental_edit_with_brackets`] adds\n");
@@ -561,7 +561,7 @@ fn incremental_rs(lowered: &Lowered, grammar_name: &str, grammar_version: &str) 
         "pub const BRACKET_PAIRS: &[(u16, u16)] = &[{}];\n",
         pairs.join(", ")
     );
-    s.push_str("/// The lexer adapter: this crate's [`scanner::feed`] bridge is the\n");
+    s.push_str("/// The lexer adapter: this crate's [`crate::scanner::feed`] bridge is the\n");
     s.push_str("/// token oracle (the same side table `parse_events` returns, so the\n");
     s.push_str("/// reuse engine, the tree, and the event stream all read one\n");
     s.push_str("/// tokenization).\n");
@@ -574,7 +574,7 @@ fn incremental_rs(lowered: &Lowered, grammar_name: &str, grammar_version: &str) 
     s.push_str("/// Reparse after `edit`: shift the edit against `old_tokens`, relex\n");
     s.push_str("/// only the damaged margin window (fast path), fall back to a full\n");
     s.push_str("/// relex when a safety predicate rejects. The §7.7 equivalence holds\n");
-    s.push_str("/// for every input: the outcome equals [`scanner::feed`] of the new\n");
+    s.push_str("/// for every input: the outcome equals [`crate::scanner::feed`] of the new\n");
     s.push_str("/// source.\n");
     s.push_str("#[must_use]\n");
     s.push_str("pub fn incremental_edit(\n");
@@ -588,7 +588,7 @@ fn incremental_rs(lowered: &Lowered, grammar_name: &str, grammar_version: &str) 
     s.push_str("/// [`BRACKET_PAIRS`]: multi-token damage inside one bracket-balanced\n");
     s.push_str("/// block relexes only that block and splices the rest of the stream.\n");
     s.push_str("/// Every rejection falls through to the full relex — the result still\n");
-    s.push_str("/// equals [`scanner::feed`] of the new source.\n");
+    s.push_str("/// equals [`crate::scanner::feed`] of the new source.\n");
     s.push_str("#[must_use]\n");
     s.push_str("pub fn incremental_edit_with_brackets(\n");
     s.push_str("    old_source: &str,\n");
