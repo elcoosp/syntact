@@ -106,6 +106,7 @@ query = { path = "crates/query" }
 structural-index = { path = "crates/structural-index" }
 lsp = { path = "crates/lsp" }
 pack-registry = { path = "crates/pack-registry" }
+playground-server = { path = "crates/playground-server" }
 packs-toml = { path = "packs/toml" }
 packs-typescript = { path = "packs/typescript" }
 packs-python = { path = "packs/python" }
