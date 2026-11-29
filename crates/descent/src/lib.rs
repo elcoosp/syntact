@@ -58,7 +58,7 @@ use std::sync::Arc;
 
 use runtime_core::events::{self, Event};
 use runtime_core::input::Source;
-use runtime_core::sink::{TriviaRecord, drive_sink};
+use runtime_core::sink::{TriviaRecord, drive_sink_with_states, start_states};
 use runtime_core::tree::{GreenNode, NodeCache, TreeBuilder};
 
 pub use desc::{Desc, InfixDesc, Pat, PrattDesc, RuleDesc, UnaryDesc};
@@ -79,6 +79,27 @@ pub fn green_tree(
     source: &str,
     root_kind: u16,
     trivia_kind: u16,
+) -> Result<Arc<GreenNode>, String> {
+    green_tree_with_states(run, source, root_kind, trivia_kind, &[])
+}
+
+/// [`green_tree`] with the §7.4/ADR-005 parse-state stamps applied:
+/// `token_states` (parallel to the run's clean token stream — the
+/// per-token pre-shift states `lr_shadow::stamp::shift_states` derives
+/// off the shadow automaton) stamp every token-bearing node through the
+/// drive ([`start_states`] resolves each node's first-token state; the
+/// §7.6 header field the reuse predicates consume). An empty slice is
+/// the unstamped plain [`green_tree`] behavior.
+///
+/// # Errors
+/// Structural errors (a malformed event stream) propagate as `Err`;
+/// syntax errors are recovered, not errors.
+pub fn green_tree_with_states(
+    run: &Run,
+    source: &str,
+    root_kind: u16,
+    trivia_kind: u16,
+    token_states: &[u32],
 ) -> Result<Arc<GreenNode>, String> {
     let mut wrapped = Vec::with_capacity(run.events.len() + 2);
     wrapped.push(Event::Start {
@@ -103,14 +124,9 @@ pub fn green_tree(
         })
         .collect();
     builder.attach_trivia_records(&records);
-    drive_sink(
-        &output,
-        &run.tokens
-            .iter()
-            .map(|(_, r)| r.clone())
-            .collect::<Vec<_>>(),
-        &mut builder,
-    )?;
+    let ranges: Vec<Range<u32>> = run.tokens.iter().map(|(_, r)| r.clone()).collect();
+    let stamps = start_states(&output, token_states);
+    drive_sink_with_states(&output, &ranges, &stamps, &mut builder)?;
     builder.finish()
 }
 
