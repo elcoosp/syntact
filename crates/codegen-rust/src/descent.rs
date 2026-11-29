@@ -151,6 +151,19 @@ pub fn emit_crate(
             path: "src/incremental.rs".to_owned(),
             contents: incremental_rs(lowered, grammar_name, grammar_version),
         },
+        // Roadmap §6.1 pass 13 ("PGO wiring: instrument profile corpus,
+        // emit cargo pgo scripts, merge profiles") and ADR-014 ("PGO
+        // pipeline live from the first generated parser"): the crate
+        // ships its own pipeline as data — issue 045's named remaining
+        // gap ("the emitted crate is not PGO-instrumented").
+        EmittedFile {
+            path: "pgo/manifest.kdl".to_owned(),
+            contents: pgo_manifest(grammar_name, grammar_version),
+        },
+        EmittedFile {
+            path: "pgo/pgo.sh".to_owned(),
+            contents: pgo_script(grammar_name, grammar_version),
+        },
     ];
     Ok(EmittedCrate {
         name,
@@ -176,6 +189,151 @@ fn banner(grammar_name: &str, grammar_version: &str) -> String {
     let _ = writeln!(s, "// Source grammar: {grammar_name} v{grammar_version}");
     s.push_str("// Regeneration is diff-stable (ADR-013): identical grammars\n");
     s.push_str("// produce byte-identical files.\n");
+    s
+}
+
+/// The emitted crate's package name (`cargo_toml` pins it).
+const PACKAGE: &str = "syntact_generated";
+
+/// The profile directory, relative to the crate root.
+const PROFILE_DIR: &str = "pgo/profiles";
+
+/// The merged profile, relative to the crate root.
+fn profdata() -> String {
+    format!("{PACKAGE}.profdata")
+}
+
+/// One phase's cargo/LLVM command line (manifest comment + script header
+/// + case arm share it).
+fn pgo_phase_commands() -> Vec<(&'static str, String)> {
+    let profdata = profdata();
+    vec![
+        (
+            "instrument",
+            format!("RUSTFLAGS='-Cprofile-generate={PROFILE_DIR}' cargo build --release --tests"),
+        ),
+        (
+            "train",
+            format!("RUSTFLAGS='-Cprofile-generate={PROFILE_DIR}' cargo test --release"),
+        ),
+        (
+            "merge",
+            format!("llvm-profdata merge -o {profdata} {PROFILE_DIR}/*.profraw"),
+        ),
+        (
+            "use",
+            format!(
+                "RUSTFLAGS='-Cprofile-use={profdata} \
+                 -Cllvm-args=-pgo-warn-missing-function' cargo build --release"
+            ),
+        ),
+    ]
+}
+
+/// Render the emitted crate's `pgo/manifest.kdl` (roadmap §6.1 pass 13 /
+/// ADR-014): the pipeline data of record. Byte-stable per grammar
+/// (ADR-013) — no timestamps, fixed ordering.
+fn pgo_manifest(grammar_name: &str, grammar_version: &str) -> String {
+    let profdata = profdata();
+    let mut s = String::new();
+    s.push_str("// PGO manifest — emitted with the parser crate (roadmap §6.1\n");
+    s.push_str("// pass 13, ADR-014): the pipeline data of record.\n");
+    s.push_str("// Deterministic: the same grammar emits the same bytes.\n");
+    let _ = writeln!(s, "pgo {{");
+    let _ = writeln!(s, "    crate \"{PACKAGE}\"");
+    let _ = writeln!(s, "    grammar \"{grammar_name} v{grammar_version}\"");
+    let _ = writeln!(s, "    profile-dir \"{PROFILE_DIR}\"");
+    let _ = writeln!(s, "    profdata \"{profdata}\"");
+    let _ = writeln!(s, "}}");
+    let _ = writeln!(s);
+    s.push_str("// One `phase` per cargo/LLVM step, in execution order; run them\n");
+    s.push_str("// from the crate root (`sh pgo/pgo.sh <phase>`).\n");
+    for (name, command) in pgo_phase_commands() {
+        let _ = writeln!(s, "phase \"{name}\" // {command}");
+    }
+    let _ = writeln!(s);
+    s.push_str("// The train corpus (§5.2 `profile/` idea): the crate's own test\n");
+    s.push_str("// suite — every parsing test (the consumer's parity corpus, as\n");
+    s.push_str("// the issue-045 gate appends) drives the generated\n");
+    s.push_str("// `parse`/`parse_events` under instrumentation, so the profile\n");
+    s.push_str("// lands on the real parse path.\n");
+    let _ = writeln!(s, "corpus {{");
+    let _ = writeln!(s, "    driver \"tests\"");
+    let _ = writeln!(s, "}}");
+    s
+}
+
+/// Render the emitted crate's `pgo/pgo.sh`: one phase per cargo/LLVM
+/// step, ready to run from the crate root. The crate is a standalone
+/// library (its own `[workspace]` table), so the phases carry no `-p`
+/// selection; the train phase drives the crate's test suite under the
+/// instrument flags (the cargo-pgo shape — the `cli::pgo` "profile lands
+/// on the real parse path" philosophy, adapted to a library crate with
+/// no binary and therefore no bench phase).
+fn pgo_script(grammar_name: &str, grammar_version: &str) -> String {
+    let profdata = profdata();
+    let mut s = String::new();
+    s.push_str("#!/bin/sh\n");
+    let _ = writeln!(
+        s,
+        "# syntact-generated PGO pipeline for {grammar_name} v{grammar_version} \
+         (roadmap §6.1 pass 13, ADR-014)."
+    );
+    s.push_str("# Emitted with the parser crate; run each phase from the crate\n");
+    s.push_str("# root, in order:\n");
+    for (name, command) in pgo_phase_commands() {
+        let _ = writeln!(s, "#   {name}: {command}");
+    }
+    let _ = writeln!(s);
+    s.push_str("set -eu\n");
+    let _ = writeln!(s);
+    s.push_str("usage() {\n");
+    let _ = writeln!(
+        s,
+        "    printf 'usage: sh pgo/pgo.sh <instrument|train|merge|use>\\n' >&2"
+    );
+    s.push_str("    exit 2\n");
+    s.push_str("}\n");
+    let _ = writeln!(s);
+    s.push_str("[ \"$#\" -eq 1 ] || usage\n");
+    let _ = writeln!(s);
+    s.push_str("case \"$1\" in\n");
+    s.push_str("    instrument)\n");
+    let _ = writeln!(
+        s,
+        "        RUSTFLAGS=\"-Cprofile-generate={PROFILE_DIR}\" cargo build --release --tests"
+    );
+    s.push_str("        ;;\n");
+    s.push_str("    train)\n");
+    let _ = writeln!(
+        s,
+        "        RUSTFLAGS=\"-Cprofile-generate={PROFILE_DIR}\" cargo test --release"
+    );
+    s.push_str("        ;;\n");
+    s.push_str("    merge)\n");
+    s.push_str("        command -v llvm-profdata >/dev/null 2>&1 || {\n");
+    s.push_str(
+        "            printf 'llvm-profdata not found; install it with `rustup component add \
+         llvm-tools-preview`\\n' >&2\n",
+    );
+    s.push_str("            exit 1\n");
+    s.push_str("        }\n");
+    let _ = writeln!(
+        s,
+        "        llvm-profdata merge -o {profdata} {PROFILE_DIR}/*.profraw"
+    );
+    s.push_str("        ;;\n");
+    s.push_str("    use)\n");
+    let _ = writeln!(
+        s,
+        "        RUSTFLAGS=\"-Cprofile-use={profdata} -Cllvm-args=-pgo-warn-missing-function\" \
+         cargo build --release"
+    );
+    s.push_str("        ;;\n");
+    s.push_str("    *)\n");
+    s.push_str("        usage\n");
+    s.push_str("        ;;\n");
+    s.push_str("esac\n");
     s
 }
 
