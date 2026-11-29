@@ -6,6 +6,55 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The parse-state reuse contract — §7.4/§7.6/§7.7/ADR-005, issue 045's named remaining gap
+
+- **lr-shadow**: [`stamp`] — the §7.4 "parse states ride along" derivation the
+  plan named and issue 045 listed under "Remaining gaps (named, not done)":
+  `shift_states` replays the resolved `action`/`goto` tables and records the
+  pre-shift state per token (tree-sitter's per-node `parse_state`,
+  `subtree.h:110-153`) — deterministic, total, rejection-identical to the
+  driver's `StepError`, and off the descent hot path (§7.4's own rationale).
+- **runtime-core**: [`tree`, `sink`] — the ADR-005 per-node contract:
+  `GreenNode.parse_state` (content-insensitive equality and interning — a
+  state mismatch can only reject reuse, so content sharing stays sound), the
+  additive `Sink::enter_state` stamp hook, `start_states` (each node takes
+  its first token's pre-shift state; tokenless nodes stay unstamped), and
+  `drive_sink_with_states`.
+- **descent**: [`green_tree_with_states`] — the tree wire-up: the run + the
+  shadow stamps build the stamped green tree; the plain `green_tree` is the
+  empty-stamp case. **incremental**: [`Engine::incremental_edit_with_states`]
+  — the §7.7 state gate: every surviving token's recorded state must equal
+  the fresh walk's state at the aligned position; a disagreement refuses the
+  reuse credit (`Rejection::StateMismatch`, hit/reuse counters zeroed —
+  tree-sitter rejecting a node whose stored `parse_state` no longer matches
+  the stack top) while the returned stream stays fresh-lex-identical. The
+  gate catches grammar-revision drift (old stamps under a different walk
+  than the fresh states).
+  Suite: `crates/bench/benches/parse_state.rs` (`cargo bench -p bench --bench
+  parse_state`; stamped tree ≈ plain tree, the gated edit documents its
+  fresh-walk cost); example `crates/cli/examples/parse_state_reuse.rs`;
+  tests `crates/lr-shadow/tests/stamp.rs`, `crates/runtime-core/tests/
+  parse_state.rs`, `crates/incremental/tests/parse_state.rs`,
+  `crates/descent/tests/parse_state.rs`; API snapshot regenerated.
+
+### The per-region grammar switch — §16.C.2's unresolved default
+
+- **pack-registry**: [`parse_code_regions`] — §16.C.2's default answer
+  ("per-region grammar switch with context hashes") was tracked but never
+  resolved and no code referenced injection; the markdown host now reports
+  its fenced regions (`packs-markdown::code_fences`) and the registry
+  switches each fence's info string to the registered pack (by `languageId`,
+  then extension): every region gets its own lossless tree in the region
+  pack's own kind space — the seam never merges kind spaces. Unregistered
+  languages and bare fences stay host text; hosts without a region model
+  switch nothing. The context-hash half (region reuse keyed on the switch)
+  hooks the incremental engine's `ContextHash` seam and remains future work.
+  Suite: `crates/bench/benches/code_regions.rs` (`cargo bench -p bench
+  --bench code_regions`); example `crates/cli/examples/code_regions.rs`;
+  tests `crates/pack-registry/tests/code_regions.rs` + the markdown
+  detector gates in `packs/markdown/src/tests.rs`; API snapshot regenerated.
+
+
 ### The query-determinism fuzz invariant — §11.1.5e
 
 - **cli**: [`fuzz`] — the §11.1.5e invariant the harness's own doc had
