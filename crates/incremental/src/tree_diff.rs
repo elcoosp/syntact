@@ -431,6 +431,7 @@ mod tree_diff_tests {
     fn node(kind: u16, children: Vec<GreenChild>) -> Arc<GreenNode> {
         let text_len = children.iter().map(GreenChild::text_len).sum();
         Arc::new(GreenNode {
+            parse_state: runtime_core::tree::PARSE_STATE_NONE,
             kind,
             text_len,
             has_error: false,
