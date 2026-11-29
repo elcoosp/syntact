@@ -24,6 +24,7 @@ incremental.workspace = true
 lexgen.workspace = true
 lsp.workspace = true
 pack-registry.workspace = true
+playground-server.workspace = true
 packs-c.workspace = true
 packs-csv.workspace = true
 packs-ini.workspace = true
@@ -145,6 +146,10 @@ harness = false
 
 [[bench]]
 name = "cli_fuzz"
+harness = false
+
+[[bench]]
+name = "cli_playground"
 harness = false
 
 [lints]
