@@ -34,6 +34,7 @@ use std::sync::Arc as StdArc;
 /// is the plain kernel pointer in every build.
 fn leaf() -> StdArc<GreenNode> {
     StdArc::new(GreenNode {
+        parse_state: runtime_core::tree::PARSE_STATE_NONE,
         kind: 1,
         text_len: 2,
         has_error: false,
@@ -47,6 +48,7 @@ fn leaf() -> StdArc<GreenNode> {
 /// feature — the alias `persistent::RedHandle` publishes).
 fn root_with(shared_leaf: &StdArc<GreenNode>, token: (u16, u32, u32)) -> Arc<GreenNode> {
     Arc::new(GreenNode {
+        parse_state: runtime_core::tree::PARSE_STATE_NONE,
         kind: 0,
         text_len: 2 + token.2 - token.1,
         has_error: false,
