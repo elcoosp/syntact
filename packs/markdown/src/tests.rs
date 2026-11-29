@@ -203,3 +203,64 @@ fn events_validate_through_process() {
         assert!(process(&wrapped).is_ok(), "balanced stream for {source:?}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// §16.C.2 embedded-language injection: the fence-region detector
+// ---------------------------------------------------------------------------
+
+#[test]
+fn fence_regions_reports_the_basic_fence() {
+    let source = "```json\n{\"a\": 1}\n```\n";
+    let fences = crate::code_fences(source);
+    assert_eq!(fences.len(), 1, "one fenced region");
+    let fence = &fences[0];
+    assert_eq!(fence.info, "json");
+    let body = &source[fence.body.start as usize..fence.body.end as usize];
+    assert_eq!(body, "{\"a\": 1}\n", "the body excludes both fence lines");
+    let whole = &source[fence.whole.start as usize..fence.whole.end as usize];
+    assert_eq!(
+        whole, "```json\n{\"a\": 1}\n```",
+        "the whole covers both fence lines"
+    );
+}
+
+#[test]
+fn fence_regions_skips_infoless_and_unregistered_fences() {
+    let source = "```\nbare\n```\ntext\n```ruby\nx\n```\n";
+    let fences = crate::code_fences(source);
+    assert_eq!(
+        fences.len(),
+        2,
+        "the bare fence (no info) and ruby both detect — the registry filters"
+    );
+    assert_eq!(fences[0].info, "");
+    assert_eq!(fences[1].info, "ruby");
+}
+
+#[test]
+fn fence_regions_handles_two_fences_and_interleaved_text() {
+    let source = "# Doc\n```json\n{\"a\": 1}\n```\nmid text\n```toml\nx = 1\n```\n";
+    let fences = crate::code_fences(source);
+    assert_eq!(fences.len(), 2);
+    assert_eq!(fences[0].info, "json");
+    assert_eq!(fences[1].info, "toml");
+    let body1 = &source[fences[0].body.start as usize..fences[0].body.end as usize];
+    assert_eq!(body1, "{\"a\": 1}\n");
+    let body2 = &source[fences[1].body.start as usize..fences[1].body.end as usize];
+    assert_eq!(body2, "x = 1\n");
+}
+
+#[test]
+fn fence_regions_runs_unterminated_to_eof() {
+    let source = "```json\n{\"a\": 1}\n";
+    let fences = crate::code_fences(source);
+    assert_eq!(fences.len(), 1, "an unterminated fence runs to EOF");
+    let body = &source[fences[0].body.start as usize..fences[0].body.end as usize];
+    assert_eq!(body, "{\"a\": 1}\n");
+}
+
+#[test]
+fn fence_regions_empty_without_fences() {
+    assert!(crate::code_fences("# Title\nplain\n").is_empty());
+    assert!(crate::code_fences("").is_empty());
+}
