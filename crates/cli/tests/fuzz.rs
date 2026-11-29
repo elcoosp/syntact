@@ -1,4 +1,4 @@
-//! The fuzz invariant harness gate (roadmap §9.1 row 8, §11.1.5 a–d).
+//! The fuzz invariant harness gate (roadmap §9.1 row 8, §11.1.5 a–e).
 //!
 //! Plan line pinned (§9.1): *"`syntact fuzz mylang.gir` — safety +
 //! incremental-equivalence + recovery invariants"*. The harness runs the
@@ -16,7 +16,10 @@
 //!   full lex of the mutated source;
 //! - **recovery invariants** (§11.1.5d): losslessness
 //!   (`render(parse(x)) == x`, error regions included) and
-//!   determinism-under-repetition (two parses, deep-equal trees).
+//!   determinism-under-repetition (two parses, deep-equal trees);
+//! - **query determinism** (§11.1.5e): every mutant's stream matched
+//!   twice (pull cursor) and once (streaming sink) with one compiled
+//!   wildcard probe — the match lists must agree.
 //!
 //! The RNG is a fixed-seed xorshift — same seed, same mutants, same
 //! report (no nightly cargo-fuzz dependency; the harness is std-only
@@ -218,4 +221,30 @@ fn losslessness_holds_on_all_green_cases() {
     // FAIL stays imported for the violation exit path documented in the
     // module docs (a violating pack exits FAIL through cmd_fuzz).
     assert_eq!(FAIL, 1);
+}
+
+#[test]
+fn query_determinism_invariant_runs_per_mutant() {
+    // Plan line pinned (§11.1.5e): *"query determinism"* — the fifth
+    // invariant family the fuzz harness must run. Every mutant's event
+    // stream is matched twice with the same compiled wildcard probe
+    // (pull cursor ×2, streaming sink ×1) and the match lists must
+    // agree — same bytes → same query matches, through either §7.8
+    // consumer, over every pack.
+    let report = fuzz::run(&json_entry(), &docs(), 32, 42);
+    let query_checks = report
+        .checks
+        .iter()
+        .find(|(name, _)| *name == "query-determinism")
+        .map(|(_, count)| *count)
+        .expect("§11.1.5e query-determinism check runs");
+    assert_eq!(
+        query_checks, report.mutants as usize,
+        "every mutant's stream is query-matched"
+    );
+    assert!(
+        report.violations.is_empty(),
+        "violations: {:?}",
+        report.violations
+    );
 }
