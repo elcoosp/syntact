@@ -84,6 +84,11 @@ pub struct Stats {
     pub reused_tokens: usize,
     /// Tokens the fallback relex produced.
     pub fresh_tokens: usize,
+    /// Surviving tokens whose recorded parse states were verified
+    /// against the fresh walk's states (the §7.7 state gate — ADR-005's
+    /// stamps consumed by the reuse predicate list). Zero when no state
+    /// tables were supplied.
+    pub state_checked_tokens: usize,
 }
 
 /// Why a fast-path candidate fell back to the full relex.
@@ -95,6 +100,13 @@ pub enum Rejection {
     WindowNotTiled,
     /// The relexed window's flank kinds disagree with the old context.
     ContextMismatch,
+    /// The recorded parse states of the surviving tokens disagree with
+    /// the fresh walk's states at the same positions (the §7.7 state
+    /// gate): the stamps the old stream carried were derived under a
+    /// different grammar revision than the fresh states — the reuse
+    /// credit is refused, exactly like tree-sitter rejecting a reusable
+    /// node whose stored `parse_state` no longer matches the stack top.
+    StateMismatch,
 }
 
 /// The engine's product: the new token stream, the stats, and the
@@ -254,6 +266,93 @@ impl Engine<'_> {
             changed,
             tokens,
         }
+    }
+
+    /// Build the new token stream for `old_tokens` after `edit`, with the
+    /// §7.7 state gate enabled: `old_states` (parallel to `old_tokens`)
+    /// are the per-token pre-shift states the shadow walk stamped the
+    /// OLD stream with (`lr_shadow::stamp::shift_states`); `new_states`
+    /// (parallel to the fresh full lex of the new source) are the fresh
+    /// walk's states. Every old token that survives the edit — its
+    /// content appears in the fresh stream at its aligned position
+    /// (unchanged before the edit, delta-shifted after) — must carry the
+    /// SAME state in both walks.
+    ///
+    /// The gate is ADR-005's reuse contract consumed: state stamps are
+    /// derived per grammar revision, so a disagreement means the old
+    /// annotations are stale (e.g. the grammar changed between the two
+    /// walks) and the reuse credit is refused
+    /// ([`Rejection::StateMismatch`], hit/reuse counters zeroed) —
+    /// tree-sitter rejecting a reusable node whose stored `parse_state`
+    /// no longer matches the stack top. The returned stream is
+    /// unchanged (every path already equals a fresh lex — the issue 030
+    /// equivalence gate); the refusal is the caller's signal to drop
+    /// old-side derived data. A mismatch on a path that already fell
+    /// back reports the more specific [`Rejection::StateMismatch`].
+    ///
+    /// Length-mismatched state tables (or empty ones) are an unstamped
+    /// feed: the gate is skipped and the outcome is
+    /// [`Engine::incremental_edit_with_brackets`]'s, byte for byte. The
+    /// gate costs one internal fresh lex of the new source for the
+    /// alignment (the caller derives `new_states` from that same walk).
+    #[must_use]
+    pub fn incremental_edit_with_states(
+        &self,
+        old_source: &str,
+        old_tokens: &[(u16, Range<u32>)],
+        old_states: &[u32],
+        edit: Edit,
+        brackets: &[(u16, u16)],
+        new_states: &[u32],
+    ) -> Outcome {
+        let mut outcome =
+            self.incremental_edit_with_brackets(old_source, old_tokens, edit.clone(), brackets);
+        let edit = edit.normalize(old_source.len());
+        if old_states.len() != old_tokens.len() {
+            return outcome; // unstamped old stream — gate skipped
+        }
+        let new_source = edit.apply(old_source);
+        let fresh = self.fallback(&new_source);
+        if new_states.len() != fresh.len() {
+            return outcome; // unstamped fresh walk — gate skipped
+        }
+        let edit_start = edit.start as u32;
+        let edit_end = edit.end as u32;
+        let delta = edit.delta();
+        // Two-pointer survivor alignment: survivors appear in the fresh
+        // stream in old order, so a moving cursor finds each one without
+        // rescanning.
+        let mut cursor = 0_usize;
+        let mut checked = 0_usize;
+        let mut mismatch = false;
+        for (index, (kind, range)) in old_tokens.iter().enumerate() {
+            let expected = if range.end <= edit_start {
+                range.clone()
+            } else if range.start >= edit_end {
+                shift_range(range, delta)
+            } else {
+                continue; // damaged: the window relex produced it fresh
+            };
+            while cursor < fresh.len() && !(fresh[cursor].0 == *kind && fresh[cursor].1 == expected)
+            {
+                cursor += 1;
+            }
+            if cursor >= fresh.len() {
+                continue; // did not survive the splice — nothing to compare
+            }
+            checked += 1;
+            if old_states[index] != new_states[cursor] {
+                mismatch = true;
+            }
+            cursor += 1;
+        }
+        outcome.stats.state_checked_tokens = checked;
+        if mismatch {
+            outcome.rejection = Some(Rejection::StateMismatch);
+            outcome.stats.fast_path_hits = 0;
+            outcome.stats.reused_tokens = 0;
+        }
+        outcome
     }
 
     /// The §7.7 balanced-block fast path: the smallest bracket-balanced
