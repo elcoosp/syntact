@@ -28,7 +28,7 @@
 //!   symbols, folds, scopes-lite) behind durability-tiered file inputs —
 //!   cross-file invalidation comes from salsa revisions, not the tree
 //!   layer.
-//! - [`rowan`] — the §7.6 rowan-compatible view (crate feature `rowan`):
+//! - `rowan` — the §7.6 rowan-compatible view (crate feature `rowan`):
 //!   converts our interned green tree into a rowan `GreenNode` (the
 //!   `ThinArc` representation the rowan ecosystem consumes), kinds 1:1 and
 //!   byte-faithful text at derived per-occurrence offsets.
