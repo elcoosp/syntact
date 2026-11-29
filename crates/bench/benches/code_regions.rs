@@ -7,8 +7,6 @@
 //! trends. Run-fast config — budgets are enforced by dhat-counted
 //! tests, benches exist to watch trends.
 
-use std::fmt::Write as _;
-
 use criterion::{Criterion, criterion_group, criterion_main};
 use pack_registry::PackRegistry;
 
