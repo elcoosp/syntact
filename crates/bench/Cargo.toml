@@ -117,6 +117,14 @@ name = "incremental"
 harness = false
 
 [[bench]]
+name = "parse_state"
+harness = false
+
+[[bench]]
+name = "code_regions"
+harness = false
+
+[[bench]]
 name = "token_class"
 harness = false
 
