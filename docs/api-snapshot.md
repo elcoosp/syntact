@@ -263,6 +263,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub use island::{LookMap, STRANGER, island_over_feed};
 - src/lib.rs: pub use superinstr::{SuperEntry, SuperSet, mine};
 - src/lib.rs: pub fn green_tree(
+- src/lib.rs: pub fn green_tree_with_states(
 - src/lib.rs: pub fn stream_is_balanced(run: &Run, source: &str, root_kind: u16) -> bool {
 - src/superinstr.rs: pub struct SuperEntry {
 - src/superinstr.rs: pub kinds: [u16; 2],
@@ -693,6 +694,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/engine.rs: pub fast_path_rejections: usize,
 - src/engine.rs: pub reused_tokens: usize,
 - src/engine.rs: pub fresh_tokens: usize,
+- src/engine.rs: pub state_checked_tokens: usize,
 - src/engine.rs: pub enum Rejection {
 - src/engine.rs: pub struct Outcome {
 - src/engine.rs: pub tokens: Vec<(u16, Range<u32>)>,
@@ -703,6 +705,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/engine.rs: pub lexer: &'l dyn Lexer,
 - src/engine.rs: pub fn incremental_edit(
 - src/engine.rs: pub fn incremental_edit_with_brackets(
+- src/engine.rs: pub fn incremental_edit_with_states(
 - src/engine.rs: pub fn shift_range(range: &Range<u32>, delta: i64) -> Range<u32> {
 - src/engine.rs: pub fn reused_subtree_bytes(tokens: &[(u16, Range<u32>)], changed: &[Range<usize>]) -> usize {
 - src/lib.rs: pub mod diff;
@@ -912,12 +915,14 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod driver;
 - src/lib.rs: pub mod island;
 - src/lib.rs: pub mod lower;
+- src/lib.rs: pub mod stamp;
 - src/lib.rs: pub mod token_class;
 - src/lib.rs: pub use ambiguity::{AmbiguityMark, ProductionSide, ambiguity_marks};
 - src/lib.rs: pub use automaton::{Action, Automaton, Conflict, ConflictKind, Item, State, StateId};
 - src/lib.rs: pub use driver::{ParseOutcome, StepError, parse};
 - src/lib.rs: pub use island::{IslandCaps, IslandOp, IslandRejection, IslandRun, RejectionReason};
 - src/lib.rs: pub use lower::{First, Look, Lowered, NontermId, Predicate, ProdKind, Production, Symbol};
+- src/lib.rs: pub use stamp::shift_states;
 - src/lib.rs: pub use token_class::TokenClasses;
 - src/lower.rs: pub struct Look(pub u32);
 - src/lower.rs: pub const EOF: Self = Self(u32::MAX);
@@ -947,6 +952,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lower.rs: pub first: Vec<BTreeSet<Look>>,
 - src/lower.rs: pub fn compute(lowered: &Lowered) -> Self {
 - src/lower.rs: pub fn first_of_suffix(suffix: &[Symbol], la: Look, first: &First) -> BTreeSet<Look> {
+- src/stamp.rs: pub fn shift_states(automaton: &Automaton, tokens: &[Look]) -> Result<Vec<u32>, StepError> {
 - src/token_class.rs: pub struct TokenClasses {
 - src/token_class.rs: pub fn compute(automaton: &Automaton, grammar: &Grammar) -> Self {
 - src/token_class.rs: pub fn classes(&self) -> &[Vec<TokenId>] {
@@ -1208,6 +1214,13 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub fn names(&self) -> Vec<&'static str> {
 - src/lib.rs: pub fn len(&self) -> usize {
 - src/lib.rs: pub fn is_empty(&self) -> bool {
+- src/lib.rs: pub fn parse_code_regions(&self, host: &str, source: &str) -> Result<Vec<CodeRegion>, String> {
+- src/lib.rs: pub struct CodeRegion {
+- src/lib.rs: pub language: &'static str,
+- src/lib.rs: pub info: String,
+- src/lib.rs: pub body: Range<u32>,
+- src/lib.rs: pub whole: Range<u32>,
+- src/lib.rs: pub tree: Arc<GreenNode>,
 
 ## crates/playground-server
 
@@ -1467,6 +1480,8 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/rowan.rs: pub fn to_rowan(root: &GreenNode, source: &Source<'_>) -> rowan::GreenNode {
 - src/sink.rs: pub trait Sink {
 - src/sink.rs: pub fn drive_sink(
+- src/sink.rs: pub fn start_states(output: &Output, token_states: &[u32]) -> Vec<u32> {
+- src/sink.rs: pub fn drive_sink_with_states(
 - src/sink.rs: pub struct TriviaRecord {
 - src/sink.rs: pub kind: crate::TokenKind,
 - src/sink.rs: pub range: Range<u32>,
@@ -1536,11 +1551,13 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/tree.rs: pub enum GreenChild {
 - src/tree.rs: pub fn text_len(&self) -> u32 {
 - src/tree.rs: pub fn has_error(&self) -> bool {
+- src/tree.rs: pub const PARSE_STATE_NONE: u32 = u32::MAX;
 - src/tree.rs: pub struct GreenNode {
 - src/tree.rs: pub kind: crate::NodeKind,
 - src/tree.rs: pub text_len: u32,
 - src/tree.rs: pub has_error: bool,
 - src/tree.rs: pub children: Vec<GreenChild>,
+- src/tree.rs: pub parse_state: u32,
 - src/tree.rs: pub fn render(&self, source: &crate::input::Source<'_>) -> String {
 - src/tree.rs: pub fn render_from(&self, source: &crate::input::Source<'_>, start: u32) -> String {
 - src/tree.rs: pub fn node_count(&self) -> usize {
@@ -1836,6 +1853,11 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const WHITESPACE: u16 = 5;
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct CodeFence {
+- src/lib.rs: pub info: String,
+- src/lib.rs: pub body: std::ops::Range<u32>,
+- src/lib.rs: pub whole: std::ops::Range<u32>,
+- src/lib.rs: pub fn code_fences(source: &str) -> Vec<CodeFence> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
