@@ -6,6 +6,63 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The emitted crate's PGO pipeline — §6.1 pass 13 / issue 045's named gap
+
+- **codegen-rust**: [`descent`] — issue 045's "Remaining gaps (named,
+  not done)" tail: "**PGO** — the emitted crate is not PGO-instrumented
+  (roadmap §6.1 pass 13); the perf numbers above are unprofiled release
+  builds." The emitter now ships the pass-13 pipeline as two artifacts
+  inside every generated crate — `pgo/manifest.kdl` (the pipeline data
+  of record: crate, grammar, profile dir, profdata, phases, train
+  corpus) and `pgo/pgo.sh` (instrument → train → merge → use, run from
+  the crate root) — mirroring the `syntact pgo` command's shapes for
+  the pack target. The train phase drives the crate's OWN test suite
+  under the instrument flags (the cargo-pgo shape): every parsing test
+  — the consumer's parity corpus, as the issue-045 gate appends —
+  exercises the generated `parse`/`parse_events` under instrumentation,
+  so the profile lands on the real parse path with no separate training
+  harness; the crate is a library with no binary, so there is no bench
+  phase (the cli::pgo precedent: a target without a suite plans the
+  four profile phases instead of a script that cannot run). Emission is
+  byte-stable per grammar (ADR-013), the script is `sh -n`-gated, and
+  the integration gate now writes the artifacts into
+  `target/codegen/json/` with the rest of the crate. `syntact build`
+  consumers get the pipeline automatically (the command writes every
+  emitted file). Tests `crates/codegen-rust/tests/
+  emitted_pgo_pipeline.rs`; API snapshot unchanged (both renderers are
+  private emitter helpers).
+
+### The region-switch reuse key — §16.C.2's context-hash half
+
+- **incremental**: [`engine`] — the context-hash half of the per-region
+  grammar switch, the CHANGELOG's own named "remains future work" from
+  the switch entry below: region reuse keyed on the switch, through the
+  `ContextHash` seam. A region's token stream is produced under the
+  pack the switch resolved (its own kind space); reparsing that stream
+  is sound only when the fresh walk runs under the SAME pack.
+  [`ContextHash::region`] digests the resolved pack (a domain tag
+  distinct from the flank tags, so a region key never collides with a
+  token-flank key); [`Engine::incremental_edit_with_region`] refuses
+  the reuse credit on a key disagreement ([`Rejection::RegionSwitch`],
+  hit/reuse counters zeroed — lezer's strict context-hash refusal,
+  §2.8: "strict mode refuses reuse when hashes differ") while the
+  returned stream stays fresh-lex-identical (the issue 030 equivalence
+  gate) — the refusal is the caller's signal to drop the old region
+  tree and parse the region fresh under its new pack. Equal keys are
+  byte-for-byte pass-through. The §16.C.2 sentence "per-region grammar
+  switch with context hashes" is now true on both halves.
+  Micro-debt in the same type: `ContextHash::around`'s flank digest
+  truncated kinds to one byte (`u8::try_from(..).unwrap_or(0)` — kinds
+  ≥ 256 collapsed onto kind 0); it now digests the full `u16`
+  little-endian, so no pack's kinds collide in the flank hash.
+  Suite: `crates/bench/benches/region_reuse.rs` (`cargo bench -p bench
+  --bench region_reuse`; equal-key pass-through vs switched refusal vs
+  the key derivation); examples `crates/cli/examples/region_reuse.rs`;
+  tests `crates/incremental/tests/region_gate.rs` (the gate contract) +
+  `crates/cli/tests/region_reuse.rs` (registry switch → gate, end to
+  end: a zero-byte region edit still refuses across a `json` → `toml`
+  switch); API snapshot regenerated.
+
 ### The parse-state reuse contract — §7.4/§7.6/§7.7/ADR-005, issue 045's named remaining gap
 
 - **lr-shadow**: [`stamp`] — the §7.4 "parse states ride along" derivation the
