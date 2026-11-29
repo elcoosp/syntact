@@ -6,6 +6,44 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The query-determinism fuzz invariant — §11.1.5e
+
+- **cli**: [`fuzz`] — the §11.1.5e invariant the harness's own doc had
+  scoped out: every mutant's event stream is matched with one compiled
+  wildcard probe (`( _ @n )` — every node matches, so matching,
+  capture binding, dedup, and span computation run on every stream;
+  no kind names, so the probe is pack-agnostic) — the pull cursor
+  twice, the streaming sink once, and the match lists must agree: same
+  bytes → same query matches through either §7.8 consumer, over every
+  registered pack's mutant streams (the query crate's parity suite
+  pins JSON only; the harness widens it to all ten packs). Probe
+  panics report under `safety` (the harness discipline); stream
+  validation failures too. The report gains a `query-determinism`
+  checks row; the fuzz doc, README row, and the `Command::Fuzz` doc
+  name all six families. Suite: the `cli_fuzz` criterion bench now
+  exercises the sixth family; tests
+  `crates/cli/tests/fuzz.rs::query_determinism_invariant_runs_per_mutant`
+  pins the per-mutant count.
+
+### The playground serve command — §9.1 row 10
+
+- **cli**: [`playground`] — the §9.1 row 10 `syntact playground`
+  command, the plan's local web UI row and the one CLI row issue 038's
+  service left unwired: bind `--host`:`--port` (loopback + ephemeral by
+  default), print the ready banner (text or `--json`), and serve the
+  issue-038 registry-backed parse service — `GET /packs` lists the
+  ten-pack roster (issue 046), `POST /parse {pack, source}` parses
+  through any shipped pack — until the shutdown flag is set, with the
+  `--max-request` 413 bound carried at CLI granularity. All routing
+  and JSON policy stays in the pure `playground_server::route` (the
+  issue-038 division); the command only binds, banners, and moves
+  bytes. Suite: `crates/bench/benches/cli_playground.rs` (`cargo bench
+  -p bench --bench cli_playground`); example
+  `crates/cli/examples/playground_serve.rs`; tests
+  `crates/cli/tests/playground.rs` (loopback round-trips) +
+  `crates/cli/src/lib.rs` argument-parse gates; README command row +
+  API snapshot regenerated.
+
 ### The green-tree interning dedup — §7.6 interning bullet / ADR-004 / issue 008
 
 - **runtime-core**: [`NodeCache`] — the §7.6 whole-node hash-consing the
