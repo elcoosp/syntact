@@ -250,6 +250,86 @@ impl PackRegistry {
     pub fn is_empty(&self) -> bool {
         self.packs.is_empty()
     }
+
+    /// The §16.C.2 per-region grammar switch ("markdown+code fences"):
+    /// parse `source` as `host` and hand every fenced code region to the
+    /// pack its info string names (lookup by `languageId`, then file
+    /// extension). Regions whose info resolves to no registered pack —
+    /// and bare fences — stay host text: no entry, the host tree keeps
+    /// their bytes losslessly. Regions return in document order (the
+    /// detector's order), each carrying the region pack's OWN root — the
+    /// seam never merges kind spaces across packs.
+    ///
+    /// Only the markdown pack declares a region model today (`packs_
+    /// markdown::code_fences`); hosts without one have no regions — the
+    /// switch is a no-op. The context-hash half of §16.C.2's default
+    /// (region reuse keyed on the switch) hooks into the incremental
+    /// engine's `ContextHash` seam; the switch itself is this seam.
+    ///
+    /// # Errors
+    /// Unknown `host` pack (the named refusal, mirroring the CLI's
+    /// discipline), or a structural parse error from the host or a
+    /// region pack (both are internal contracts — content errors
+    /// recover losslessly instead).
+    pub fn parse_code_regions(&self, host: &str, source: &str) -> Result<Vec<CodeRegion>, String> {
+        let Some(entry) = self.get(host) else {
+            return Err(format!(
+                "unknown pack: {host} (registered: {:?})",
+                self.names()
+            ));
+        };
+        if entry.name != "markdown" {
+            return Ok(Vec::new());
+        }
+        let mut regions = Vec::new();
+        for fence in packs_markdown::code_fences(source) {
+            if fence.info.is_empty() {
+                continue;
+            }
+            let Some(region_pack) = self
+                .for_language(&fence.info)
+                .or_else(|| self.for_extension(&fence.info))
+            else {
+                continue; // unregistered language: the fence stays host text
+            };
+            let start = usize::try_from(fence.body.start)
+                .unwrap_or(0)
+                .min(source.len());
+            let end = usize::try_from(fence.body.end)
+                .unwrap_or(0)
+                .min(source.len())
+                .max(start);
+            let body = &source[start..end];
+            let tree = (region_pack.parse)(body)?;
+            regions.push(CodeRegion {
+                language: region_pack.name,
+                info: fence.info,
+                body: fence.body,
+                whole: fence.whole,
+                tree,
+            });
+        }
+        Ok(regions)
+    }
+}
+
+/// One switched region (§16.C.2): the fence's language (the registered
+/// pack the region switched to), its info string, the body/whole byte
+/// ranges in the host document, and the region pack's own lossless
+/// parse of the body.
+#[derive(Debug, Clone)]
+pub struct CodeRegion {
+    /// The pack the region switched to (the registry's lookup hit).
+    pub language: &'static str,
+    /// The fence's info string (trimmed; the switch key).
+    pub info: String,
+    /// The region body's byte range in the host document.
+    pub body: Range<u32>,
+    /// The whole fence's byte range (both fence lines included).
+    pub whole: Range<u32>,
+    /// The region pack's lossless parse of the body — its own root and
+    /// its own kind space.
+    pub tree: Arc<GreenNode>,
 }
 
 #[cfg(test)]
