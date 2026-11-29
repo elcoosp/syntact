@@ -1,9 +1,9 @@
 //! Criterion suite for the CLI fuzz invariant harness (roadmap §9.1 row
-//! 8, §11.1.5): the per-case cost of the five invariant families
+//! 8, §11.1.5): the per-case cost of the six invariant families
 //! (safety, lexer determinism, incremental equivalence, losslessness,
-//! recovery determinism) over the steady-state JSON corpus — the
-//! harness's throughput, i.e. how much mutation-testing a CI run
-//! budgets.
+//! recovery determinism, query determinism) over the steady-state JSON
+//! corpus — the harness's throughput, i.e. how much mutation-testing a
+//! CI run budgets.
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
