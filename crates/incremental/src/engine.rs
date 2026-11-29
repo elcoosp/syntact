@@ -30,6 +30,12 @@ impl<F: Fn(&str) -> Vec<(u16, Range<u32>)>> Lexer for ParseLexer<F> {
 /// Hash of a token's lexical context: `(prev kind, prev text, own kind,
 /// own text, next kind, next text)` — two tokens with equal context
 /// hashes are interchangeable for reuse purposes.
+///
+/// The type is also the §16.C.2 region-switch seam: [`ContextHash::region`]
+/// derives the key a fenced region's token stream was produced under
+/// (the pack the per-region grammar switch resolved), so the reuse
+/// engine can refuse reuse across a kind-space switch (§7.7's predicate
+/// list, "context hash matches (lezer)"; §2.8's strict-mode refusal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextHash(pub u64);
 
@@ -47,19 +53,41 @@ impl ContextHash {
             .checked_sub(1)
             .and_then(|p| tokens.get(p))
             .map_or(0, |(k, r)| {
-                fnv1a(&[u8::try_from(*k).unwrap_or(0), 0]).wrapping_add(fnv1a(text(r).as_bytes()))
+                fnv1a_kind(*k, 0).wrapping_add(fnv1a(text(r).as_bytes()))
             });
         let next = tokens.get(index + 1).map_or(0, |(k, r)| {
-            fnv1a(&[u8::try_from(*k).unwrap_or(0), 1]).wrapping_add(fnv1a(text(r).as_bytes()))
+            fnv1a_kind(*k, 1).wrapping_add(fnv1a(text(r).as_bytes()))
         });
         Some(Self(
-            fnv1a(&[u8::try_from(*kind).unwrap_or(0), 2])
+            fnv1a_kind(*kind, 2)
                 .wrapping_add(fnv1a(text(range).as_bytes()))
                 .wrapping_mul(3)
                 .wrapping_add(prev)
                 .wrapping_add(next),
         ))
     }
+
+    /// The §16.C.2 region-switch key: the digest of the pack a fenced
+    /// region's grammar switch resolved to — the kind space the
+    /// region's token stream was produced under. Two regions whose
+    /// switch resolved to the same pack share the key (reuse keyed on
+    /// the kind space, nothing else — info-string variants that resolve
+    /// to the same pack stay interchangeable); keys differing across an
+    /// edit refuse reuse (`Engine::incremental_edit_with_region`), the
+    /// lezer strict-mode discipline (§2.8). The digest mixes a domain
+    /// tag distinct from [`ContextHash::around`]'s flank tags, so a
+    /// region key never collides with a token-flank key by construction.
+    #[must_use]
+    pub fn region(language: &str) -> Self {
+        Self(fnv1a(&[3, 0]).wrapping_add(fnv1a(language.as_bytes())))
+    }
+}
+
+/// FNV-1a over a token kind (full `u16`, both bytes — a high kind never
+/// collapses onto a low one) mixed with a one-byte domain tag.
+fn fnv1a_kind(kind: u16, tag: u8) -> u64 {
+    let le = kind.to_le_bytes();
+    fnv1a(&[le[0], le[1], tag])
 }
 
 /// The reuse decision point: the position a fragment would splice back
@@ -107,6 +135,18 @@ pub enum Rejection {
     /// credit is refused, exactly like tree-sitter rejecting a reusable
     /// node whose stored `parse_state` no longer matches the stack top.
     StateMismatch,
+    /// The region's §16.C.2 switch key disagrees between the old and
+    /// fresh walks (the fence's info string now resolves to a different
+    /// pack, so the region switched grammars): the old stream was
+    /// produced in the old region pack's kind space, the fresh walk
+    /// runs in the new pack's — reuse across the switch would splice
+    /// token kinds across kind spaces. The reuse credit is refused
+    /// (lezer's strict context-hash refusal, §2.8: "strict mode refuses
+    /// reuse when hashes differ"); the caller drops the old region tree
+    /// and parses the region fresh under its new pack. The returned
+    /// stream is unchanged (every path already equals a fresh lex — the
+    /// issue 030 equivalence gate).
+    RegionSwitch,
 }
 
 /// The engine's product: the new token stream, the stats, and the
@@ -349,6 +389,53 @@ impl Engine<'_> {
         outcome.stats.state_checked_tokens = checked;
         if mismatch {
             outcome.rejection = Some(Rejection::StateMismatch);
+            outcome.stats.fast_path_hits = 0;
+            outcome.stats.reused_tokens = 0;
+        }
+        outcome
+    }
+
+    /// Build the new token stream for `old_tokens` after `edit`, with
+    /// the §16.C.2 region-switch gate enabled (the context-hash half of
+    /// the per-region grammar switch): `old_region` is the switch key
+    /// the OLD stream was produced under ([`ContextHash::region`] of
+    /// the pack the switch resolved for the fenced region — its kind
+    /// space), `new_region` the key the fresh walk runs under. Equal
+    /// keys behave exactly like [`Engine::incremental_edit_with_brackets`],
+    /// byte for byte; differing keys refuse the reuse credit
+    /// ([`Rejection::RegionSwitch`], hit/reuse counters zeroed) — the
+    /// fence's info string now resolves to a different pack, so reusing
+    /// old-stream tokens would splice kinds across kind spaces. The
+    /// lezer discipline (§2.8: "strict mode refuses reuse when hashes
+    /// differ") applied to §16.C.2's "per-region grammar switch with
+    /// context hashes": the switch landed in the registry's
+    /// `parse_code_regions`; this gate is its context-hash half, the
+    /// CHANGELOG entry's named "remains future work".
+    ///
+    /// The returned stream is unchanged (every path already equals a
+    /// fresh lex — the issue 030 equivalence gate); the refusal is the
+    /// caller's signal to drop the old region tree and parse the region
+    /// fresh under its new pack. A refusal on a path that already fell
+    /// back reports the more specific [`Rejection::RegionSwitch`] (the
+    /// state gate's discipline). Keys are the caller's alignment
+    /// contract: pair old and new regions through the registry's
+    /// switch report (`parse_code_regions` on both documents, paired
+    /// in document order) — a mispairing can only refuse reuse, never
+    /// corrupt the stream, so conservative pairing is sound.
+    #[must_use]
+    pub fn incremental_edit_with_region(
+        &self,
+        old_source: &str,
+        old_tokens: &[(u16, Range<u32>)],
+        old_region: ContextHash,
+        edit: Edit,
+        brackets: &[(u16, u16)],
+        new_region: ContextHash,
+    ) -> Outcome {
+        let mut outcome =
+            self.incremental_edit_with_brackets(old_source, old_tokens, edit, brackets);
+        if old_region != new_region {
+            outcome.rejection = Some(Rejection::RegionSwitch);
             outcome.stats.fast_path_hits = 0;
             outcome.stats.reused_tokens = 0;
         }
