@@ -261,6 +261,9 @@ fn fence_regions_runs_unterminated_to_eof() {
 
 #[test]
 fn fence_regions_empty_without_fences() {
-    assert!(crate::code_fences("# Title\nplain\n").is_empty());
-    assert!(crate::code_fences("").is_empty());
+    assert_eq!(
+        crate::code_fences("# Title\nplain\n"),
+        [] as [crate::CodeFence; 0]
+    );
+    assert_eq!(crate::code_fences(""), [] as [crate::CodeFence; 0]);
 }
