@@ -1,4 +1,4 @@
-//! The fuzz invariant harness (roadmap §9.1 row 8, §11.1.5 a–d).
+//! The fuzz invariant harness (roadmap §9.1 row 8, §11.1.5 a–e).
 //!
 //! Plan line pinned (§9.1): *"`syntact fuzz mylang.gir` — safety +
 //! incremental-equivalence + recovery invariants"*. The harness runs
@@ -17,16 +17,25 @@
 //!   equal a full lex of the mutated source (the engine's contract);
 //! - **recovery invariants** (§11.1.5d): losslessness
 //!   (`render(parse(x)) == x`, error regions included — §7.5.4) and
-//!   determinism under repetition (two parses, deep-equal trees).
+//!   determinism under repetition (two parses, deep-equal trees);
+//! - **query determinism** (§11.1.5e): the mutant's event stream is
+//!   matched with one compiled wildcard probe — the pull cursor twice,
+//!   the streaming sink once — and the match lists must agree: same
+//!   bytes → same query matches through either §7.8 consumer.
 //!
 //! The grammar-shaped plan line takes documents through the registry
 //! (like `conformance`/`bench`): the §11.1.5 invariants gate the
 //! shipped packs; generated crates run their own emitted gates.
 
+use std::ops::Range;
+
 use incremental::Engine;
 use incremental::engine::ParseLexer;
 use pack_registry::PackEntry;
+use query::{CompiledQuery, KindResolver, PredicateArg, QueryCursor, QuerySink, compile};
+use runtime_core::events::{self, Event};
 use runtime_core::input::Source;
+use runtime_core::sink::drive_sink;
 use serde::{Deserialize, Serialize};
 
 /// One fuzzed input case.
@@ -43,7 +52,7 @@ pub struct Doc {
 pub struct Violation {
     /// The violated invariant (`"safety"`, `"losslessness"`,
     /// `"lexer-determinism"`, `"recovery-determinism"`,
-    /// `"incremental-equivalence"`).
+    /// `"incremental-equivalence"`, `"query-determinism"`).
     pub invariant: String,
     /// The seed document's name.
     pub seed: String,
@@ -162,7 +171,105 @@ fn mutate(source: &str, op: &Op, rng: &mut Rng) -> Option<(String, incremental::
     }
 }
 
-/// Run the harness: `cases` mutants over the seed documents, all five
+/// The §11.1.5e probe pattern: a wildcard-root pattern with one
+/// capture — every node matches, so the probe exercises matching,
+/// capture binding, dedup, and span computation on every mutant
+/// stream, pack-agnostically (no kind names to resolve).
+const QUERY_PROBE: &str = "( _ @n )";
+
+/// A synthetic wrapper root for the probe stream: `parse_events` emits
+/// the pack's own nodes without a stream-level root, and the §7.8
+/// consumers expect the wrapped shape the bench drives. Wildcards
+/// match every kind, so the exact value only has to stay constant.
+const QUERY_STREAM_ROOT: u16 = u16::MAX - 3;
+
+/// The probe's kind resolver: the wildcard pattern resolves no kind
+/// names, so a resolver that resolves nothing is the pack-agnostic
+/// seam (the same shape the query sink's parity suite drives).
+struct NoKinds;
+
+impl KindResolver for NoKinds {
+    fn resolve(&self, _name: &str) -> Option<u16> {
+        None
+    }
+}
+
+/// Compile the §11.1.5e probe query (once per harness run).
+fn probe_query() -> CompiledQuery {
+    compile(QUERY_PROBE, &NoKinds).expect("the wildcard probe pattern compiles")
+}
+
+/// Why the §11.1.5e probes disagreed (or could not run).
+enum ProbeFailure {
+    /// The mutant's event stream failed `process` validation — a pack
+    /// stream defect, reported under `safety`.
+    Stream(String),
+    /// Two passes over the same stream disagreed — the
+    /// `query-determinism` violation proper.
+    Disagree(String),
+}
+
+/// Run the §11.1.5e probes over one mutant's stream: the pull cursor
+/// twice plus the streaming sink once, all over the same compiled
+/// wildcard probe. `Err` names the first disagreement (or the stream
+/// defect that prevented matching).
+fn query_determinism_probes(
+    compiled: &CompiledQuery,
+    source: &str,
+    events: Vec<Event>,
+    token_ranges: &[(u16, Range<u32>)],
+) -> Result<(), ProbeFailure> {
+    let mut wrapped = Vec::with_capacity(events.len() + 2);
+    wrapped.push(Event::Start {
+        kind: QUERY_STREAM_ROOT,
+        forward_parent: None,
+    });
+    wrapped.extend(events);
+    wrapped.push(Event::Finish);
+    let output = events::process(&wrapped).map_err(ProbeFailure::Stream)?;
+
+    // Pull-cursor pass 1 vs pass 2: same stream, fresh cursor — the
+    // dedup state is per-cursor, so reuse would hide a leak.
+    let mut scratch = Vec::new();
+    let first = {
+        let mut predicate = |_: &str, _: &[PredicateArg<'_>]| true;
+        let mut cursor = QueryCursor::new(compiled);
+        cursor.matches(&output, token_ranges, source, &mut scratch, &mut predicate)
+    };
+    let second = {
+        let mut predicate = |_: &str, _: &[PredicateArg<'_>]| true;
+        let mut cursor = QueryCursor::new(compiled);
+        cursor.matches(&output, token_ranges, source, &mut scratch, &mut predicate)
+    };
+    if first != second {
+        return Err(ProbeFailure::Disagree(format!(
+            "two cursor passes disagree ({} vs {} matches)",
+            first.len(),
+            second.len()
+        )));
+    }
+
+    // Streaming-sink pass: the §7.2 push consumer must yield the same
+    // match list the pull cursor does (the shared-internals parity
+    // contract, widened to every pack's mutant streams).
+    let plain_ranges: Vec<Range<u32>> = token_ranges
+        .iter()
+        .map(|(_, range)| range.clone())
+        .collect();
+    let mut predicate = |_: &str, _: &[PredicateArg<'_>]| true;
+    let mut sink = QuerySink::new(compiled, source, token_ranges, &mut predicate);
+    drive_sink(&output, &plain_ranges, &mut sink).map_err(ProbeFailure::Stream)?;
+    if sink.matches() != first {
+        return Err(ProbeFailure::Disagree(format!(
+            "streaming sink disagrees with the pull cursor ({} vs {} matches)",
+            sink.matches().len(),
+            first.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Run the harness: `cases` mutants over the seed documents, all six
 /// invariant families per mutant, deterministic in
 /// `(pack, docs, cases, seed)`.
 #[must_use]
@@ -189,6 +296,8 @@ fn run_inner(entry: &PackEntry, docs: &[Doc], cases: u32, seed: u64) -> FuzzRepo
     let mut incremental_equivalence = 0usize;
     let mut losslessness = 0usize;
     let mut recovery_determinism = 0usize;
+    let mut query_determinism = 0usize;
+    let probe = probe_query();
     let mut violations = Vec::new();
     let mut mutants = 0u32;
     if docs.is_empty() {
@@ -204,6 +313,7 @@ fn run_inner(entry: &PackEntry, docs: &[Doc], cases: u32, seed: u64) -> FuzzRepo
                 ("incremental-equivalence".to_string(), 0),
                 ("losslessness".to_string(), 0),
                 ("recovery-determinism".to_string(), 0),
+                ("query-determinism".to_string(), 0),
             ],
             violations,
         };
@@ -315,6 +425,44 @@ fn run_inner(entry: &PackEntry, docs: &[Doc], cases: u32, seed: u64) -> FuzzRepo
                 ),
             });
         }
+
+        // Query determinism (§11.1.5e): the mutant's stream matched by
+        // the pull cursor twice and the streaming sink once — same
+        // bytes → same query matches through either §7.8 consumer. A
+        // probe panic is a safety-class defect (the harness discipline:
+        // caught, counted, not fatal).
+        let query_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            query_determinism_probes(&probe, &mutant, events, &token_ranges)
+        }));
+        match query_outcome {
+            Err(_) => {
+                violations.push(Violation {
+                    invariant: "safety".to_string(),
+                    seed: doc.name.clone(),
+                    case,
+                    detail: "query probe panicked".to_string(),
+                });
+                continue;
+            }
+            Ok(Err(ProbeFailure::Stream(detail))) => {
+                violations.push(Violation {
+                    invariant: "safety".to_string(),
+                    seed: doc.name.clone(),
+                    case,
+                    detail,
+                });
+            }
+            Ok(Err(ProbeFailure::Disagree(detail))) => {
+                violations.push(Violation {
+                    invariant: "query-determinism".to_string(),
+                    seed: doc.name.clone(),
+                    case,
+                    detail,
+                });
+            }
+            Ok(Ok(())) => {}
+        }
+        query_determinism += 1;
     }
 
     FuzzReport {
@@ -332,6 +480,7 @@ fn run_inner(entry: &PackEntry, docs: &[Doc], cases: u32, seed: u64) -> FuzzRepo
             ),
             ("losslessness".to_string(), losslessness),
             ("recovery-determinism".to_string(), recovery_determinism),
+            ("query-determinism".to_string(), query_determinism),
         ],
         violations,
     }
