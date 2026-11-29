@@ -31,6 +31,14 @@ use crate::events::Output;
 pub trait Sink {
     /// Enter a node of `kind`.
     fn enter(&mut self, kind: crate::NodeKind);
+    /// Stamp the most recently entered node with the state its parse
+    /// began in — the §7.4 "parse states ride along" stamp (ADR-005's
+    /// per-node reuse contract), derived off the descent hot path by
+    /// `lr_shadow::stamp::shift_states` and fed by
+    /// [`drive_sink_with_states`]. Default: ignore — sinks that carry no
+    /// reuse metadata need no override; [`crate::tree::TreeBuilder`]
+    /// stamps the open frame.
+    fn enter_state(&mut self, _parse_state: u32) {}
     /// Exit the current node.
     fn exit(&mut self);
     /// Consume a token of `kind` covering `range` (byte offsets into the
@@ -87,6 +95,104 @@ pub fn drive_sink(
             }
             // TAG_ERROR and the zero word both decode as Error (the same
             // contract `unpack_word` implements).
+            _ => sink.error(u32::try_from(word >> 4).unwrap_or(u32::MAX)),
+        }
+    }
+    Ok(())
+}
+
+/// Derive the per-ENTER parse-state stamps for a flattened [`Output`]
+/// from the per-token states `token_states` (parallel to the token
+/// steps — the shape `lr_shadow::stamp::shift_states` produces).
+///
+/// A node's stamp is the pre-shift state of its FIRST token (the state
+/// its parse began in — tree-sitter's per-node `parse_state`,
+/// `subtree.h:110-153`); nested nodes opening on the same token share
+/// it. A node that closes without consuming any token stays unstamped
+/// ([`crate::tree::PARSE_STATE_NONE`]): a tokenless region began in no
+/// recorded state. Tokens beyond `token_states` (an unstamped tail)
+/// leave the affected nodes unstamped too — the predicate consumers
+/// treat [`crate::tree::PARSE_STATE_NONE`] as "no state recorded", the
+/// same tolerance the reuse gate extends to unstamped streams.
+///
+/// The walk mirrors [`drive_sink`]'s step decode (bit-exact tag layout)
+/// with a stack resolving each ENTER's slot at its EXIT.
+#[must_use]
+pub fn start_states(output: &Output, token_states: &[u32]) -> Vec<u32> {
+    let none = crate::tree::PARSE_STATE_NONE;
+    // One slot per ENTER step, resolved at EXIT (the placeholder keeps
+    // the position stable while inner ENTERs push theirs).
+    let mut stamps: Vec<u32> = Vec::new();
+    // Open ENTERs: (slot in `stamps`, token count when the node opened).
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    let mut next_token = 0_usize;
+    for &word in &output.stream {
+        match word & 0xF {
+            crate::events::TAG_ENTER => {
+                open.push((stamps.len(), next_token));
+                stamps.push(none);
+            }
+            crate::events::TAG_EXIT => {
+                let Some((slot, opened_at)) = open.pop() else {
+                    continue; // unbalanced stream: the sinks' balance checks report it
+                };
+                if next_token > opened_at {
+                    // The node consumed tokens; its first token's
+                    // pre-shift state is the stamp.
+                    stamps[slot] = token_states.get(opened_at).copied().unwrap_or(none);
+                }
+                // else: tokenless region — the placeholder stays NONE.
+            }
+            crate::events::TAG_TOKEN => next_token += 1,
+            // TAG_ERROR and the zero word: no effect on state derivation.
+            _ => {}
+        }
+    }
+    stamps
+}
+
+/// Drive `sink` over a flattened [`Output`] with the §7.4/ADR-005
+/// parse-state stamps: [`Sink::enter_state`] fires after every
+/// [`Sink::enter`] with the state from `start_states` (parallel to the
+/// ENTER steps — [`start_states`] derives it from the per-token states
+/// `lr_shadow::stamp::shift_states` produces).
+///
+/// Everything else behaves exactly like [`drive_sink`] (same ranges,
+/// same error forwarding); sinks without a state override see no
+/// difference.
+///
+/// # Errors
+/// Same contract as [`drive_sink`].
+pub fn drive_sink_with_states(
+    output: &Output,
+    ranges: &[Range<u32>],
+    start_states: &[u32],
+    sink: &mut dyn Sink,
+) -> Result<(), String> {
+    let mut range_idx = 0usize;
+    let mut cursor = 0u32;
+    let mut enter_idx = 0usize;
+    for &word in &output.stream {
+        match word & 0xF {
+            crate::events::TAG_ENTER => {
+                sink.enter(u16::try_from(word >> 4).unwrap_or(u16::MAX));
+                if let Some(&state) = start_states.get(enter_idx) {
+                    sink.enter_state(state);
+                }
+                enter_idx += 1;
+            }
+            crate::events::TAG_EXIT => sink.exit(),
+            crate::events::TAG_TOKEN => {
+                let kind = u16::try_from((word >> 12) & 0xFFFF).unwrap_or(u16::MAX);
+                let n_raw = u8::try_from((word >> 4) & 0xFF).unwrap_or(0);
+                let range = match ranges.get(range_idx) {
+                    Some(r) => r.clone(),
+                    None => cursor..cursor,
+                };
+                cursor = range.end;
+                sink.token(kind, range, n_raw);
+                range_idx += 1;
+            }
             _ => sink.error(u32::try_from(word >> 4).unwrap_or(u32::MAX)),
         }
     }
