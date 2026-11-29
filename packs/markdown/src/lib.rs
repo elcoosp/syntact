@@ -54,5 +54,99 @@ pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNod
     reference::parse(source)
 }
 
+/// A fenced code region detected in Markdown source — the host side of
+/// the §16.C.2 per-region grammar switch ("markdown+code fences").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeFence {
+    /// The opening line's info string (trimmed; empty for a bare fence).
+    pub info: String,
+    /// The bytes between the opening fence line's newline and the
+    /// closing fence line's start (to EOF when unterminated).
+    pub body: std::ops::Range<u32>,
+    /// The whole fence: opening line start .. closing line end, both
+    /// fence lines included (their trailing newline excluded).
+    pub whole: std::ops::Range<u32>,
+}
+
+/// Detect the fenced code regions in `source` (§16.C.2's host side).
+///
+/// The v0 subset keeps fence bytes in the tree as text tokens
+/// (lossless); this pure detector is what `pack_registry`'s
+/// per-region grammar switch consumes — the tree itself stays
+/// untouched. A fence opens at a line starting with ```` ``` ```` and
+/// closes at the next such line (an unterminated fence runs to EOF, the
+/// CommonMark behavior); the info string is the rest of the opening
+/// line, trimmed. Bare fences (empty info) are still reported —
+/// switching to a pack is the registry's decision, not the detector's.
+#[must_use]
+pub fn code_fences(source: &str) -> Vec<CodeFence> {
+    let len = u32::try_from(source.len()).unwrap_or(u32::MAX);
+    let mut fences = Vec::new();
+    let mut pos = 0_u32;
+    while pos < len {
+        let Some((line_start, line_end, has_newline)) = line_bounds(source, pos) else {
+            break;
+        };
+        let line = &source[line_start as usize..line_end as usize];
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.starts_with("```") {
+            let info = trimmed[3..].trim().to_string();
+            // Scan for the closing fence: the next line starting with
+            // ``` (three or more backticks, the detector's v0 rule).
+            let mut scan = line_end;
+            let mut body_end = len;
+            let mut whole_end = len;
+            let mut resume = len;
+            while scan < len {
+                let Some((start2, end2, has_newline2)) = line_bounds(source, scan) else {
+                    break;
+                };
+                if source[start2 as usize..end2 as usize]
+                    .trim_end_matches(['\r', '\n'])
+                    .starts_with("```")
+                {
+                    body_end = start2;
+                    whole_end = if has_newline2 { end2 - 1 } else { end2 };
+                    resume = end2;
+                    break;
+                }
+                scan = end2;
+            }
+            let _ = has_newline;
+            fences.push(CodeFence {
+                info,
+                body: line_end..body_end,
+                whole: line_start..whole_end,
+            });
+            pos = resume;
+            continue;
+        }
+        pos = line_end;
+    }
+    fences
+}
+
+/// The bounds of the line starting at `pos`: `(start, end_after_newline,
+/// ends_with_newline)`. `None` past the end.
+fn line_bounds(source: &str, pos: u32) -> Option<(u32, u32, bool)> {
+    let start = usize::try_from(pos).expect("pos fits usize");
+    if start >= source.len() {
+        return None;
+    }
+    let rest = &source[start..];
+    match rest.find('\n') {
+        Some(nl) => Some((
+            pos,
+            pos + u32::try_from(nl).expect("line fits u32") + 1,
+            true,
+        )),
+        None => Some((pos, len32(source), false)),
+    }
+}
+
+fn len32(source: &str) -> u32 {
+    u32::try_from(source.len()).unwrap_or(u32::MAX)
+}
+
 #[cfg(test)]
 mod tests;
