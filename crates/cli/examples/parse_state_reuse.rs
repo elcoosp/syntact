@@ -67,8 +67,8 @@ fn main() {
     // margin and the state gate verifies every survivor's stamp against
     // the fresh walk.
     let edit = incremental::Edit::replace(
-        old.find("2").expect("fixture number"),
-        old.find("2").expect("fixture number") + 1,
+        old.find('2').expect("fixture number"),
+        old.find('2').expect("fixture number") + 1,
         "9",
     );
     let new_source = edit.apply(old);
@@ -112,8 +112,8 @@ fn main() {
         &feed,
         &states,
         incremental::Edit::replace(
-            old.find("2").expect("fixture number"),
-            old.find("2").expect("fixture number") + 1,
+            old.find('2').expect("fixture number"),
+            old.find('2').expect("fixture number") + 1,
             "9",
         ),
         &[(0, 0)],
