@@ -29,12 +29,18 @@
 //!   (tree-sitter MAX_VERSION_COUNT-style), deterministic merge on equal
 //!   `(state, position, cost)` and a work budget; forks at the recorded
 //!   conflicts and hands back the winning derivation.
+//! - [`stamp`] — the parse-state stamp derivation (roadmap §7.4 "Parse
+//!   states ride along", ADR-005, issue 045's named remaining gap): the
+//!   per-token pre-shift states replayed from the resolved table, the
+//!   reuse contract §7.7's predicate list consumes — off the descent
+//!   hot path, one walk per document.
 
 pub mod ambiguity;
 pub mod automaton;
 pub mod driver;
 pub mod island;
 pub mod lower;
+pub mod stamp;
 pub mod token_class;
 
 pub use ambiguity::{AmbiguityMark, ProductionSide, ambiguity_marks};
@@ -42,4 +48,5 @@ pub use automaton::{Action, Automaton, Conflict, ConflictKind, Item, State, Stat
 pub use driver::{ParseOutcome, StepError, parse};
 pub use island::{IslandCaps, IslandOp, IslandRejection, IslandRun, RejectionReason};
 pub use lower::{First, Look, Lowered, NontermId, Predicate, ProdKind, Production, Symbol};
+pub use stamp::shift_states;
 pub use token_class::TokenClasses;
