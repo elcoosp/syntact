@@ -209,7 +209,7 @@ enum ChildSig {
 
 /// A whole-node identity: kind, error flag, and the child signatures in
 /// order. Fixed-size `Copy`: interning candidates have at most
-/// [`INTERN_MAX_CHILDREN`] children; unused slots are the same filler
+/// `INTERN_MAX_CHILDREN` children; unused slots are the same filler
 /// value on both sides of every comparison, so they contribute nothing
 /// to equality or hashing beyond consistency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -278,7 +278,7 @@ pub struct CacheStats {
 /// path); token identities are content digests verified byte-exactly
 /// against the canonical's retained bytes, so a digest collision can
 /// only miss, never merge two different subtrees. Frames wider than
-/// [`INTERN_MAX_CHILDREN`] skip the cache (rowan's measured trade-off).
+/// `INTERN_MAX_CHILDREN` skip the cache (rowan's measured trade-off).
 /// The cache is single-parse: one `NodeCache` per parse — every pack
 /// already constructs one.
 ///
@@ -319,7 +319,7 @@ impl NodeCache {
     /// Returns the canonical `Arc` — either the freshly built node
     /// (counted a miss) or the cache's verified-equal node (counted a
     /// hit; `fresh` is dropped). Frames wider than
-    /// [`INTERN_MAX_CHILDREN`] return `fresh` untouched.
+    /// `INTERN_MAX_CHILDREN` return `fresh` untouched.
     fn intern(
         &self,
         fresh: Arc<GreenNode>,
@@ -441,7 +441,7 @@ impl NodeCache {
 /// count every heap block — a staging `Vec` per token-bearing frame
 /// taxed the parse path interning exists to accelerate) and live only
 /// while the frame is an interning candidate: once the frame exceeds
-/// [`INTERN_MAX_CHILDREN`] children it turns wide, stops staging, and
+/// `INTERN_MAX_CHILDREN` children it turns wide, stops staging, and
 /// skips the cache at completion.
 #[derive(Debug)]
 struct OpenNode {
