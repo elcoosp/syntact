@@ -32,11 +32,18 @@
 //!    reused (token-granularity [`engine::Stats`]).
 //! 5. [`diff::changed_ranges`] reports the byte ranges that differ; the
 //!    tests pin it against a brute-force diff.
-//! 6. [`tree_diff::changed_tree_ranges`] recomputes the damage at green-
+//! 6. The §16.C.2 region-switch gate (the context-hash half of the
+//!    per-region grammar switch, via the engine's
+//!    `incremental_edit_with_region`): a region reparsed under a
+//!    different switch key — its fence resolved to a different pack, a
+//!    different kind space — refuses the reuse credit
+//!    ([`Rejection::RegionSwitch`], lezer's strict context-hash
+//!    discipline, §2.8).
+//! 7. [`tree_diff::changed_tree_ranges`] recomputes the damage at green-
 //!    tree granularity — the roadmap §7.7 changed-ranges walk (pairwise
 //!    old/new subtree classification) that downstream invalidation
 //!    consumes; [`DiffVisitor`] is its observability seam.
-//! 7. [`rope`] — the editor-integration input seam (roadmap §7.1): a
+//! 8. [`rope`] — the editor-integration input seam (roadmap §7.1): a
 //!    ropey [`Rope`] state pair converts into an [`Edit`] descriptor and
 //!    an [`Edit`] applies back onto a rope ("ropey-compatible", §8).
 
