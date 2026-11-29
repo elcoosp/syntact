@@ -75,7 +75,7 @@ pub struct CodeFence {
 /// per-region grammar switch consumes — the tree itself stays
 /// untouched. A fence opens at a line starting with ```` ``` ```` and
 /// closes at the next such line (an unterminated fence runs to EOF, the
-/// CommonMark behavior); the info string is the rest of the opening
+/// `CommonMark` behavior); the info string is the rest of the opening
 /// line, trimmed. Bare fences (empty info) are still reported —
 /// switching to a pack is the registry's decision, not the detector's.
 #[must_use]
@@ -89,8 +89,8 @@ pub fn code_fences(source: &str) -> Vec<CodeFence> {
         };
         let line = &source[line_start as usize..line_end as usize];
         let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.starts_with("```") {
-            let info = trimmed[3..].trim().to_string();
+        if let Some(info_str) = trimmed.strip_prefix("```") {
+            let info = info_str.trim().to_string();
             // Scan for the closing fence: the next line starting with
             // ``` (three or more backticks, the detector's v0 rule).
             let mut scan = line_end;
