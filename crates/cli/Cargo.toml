@@ -26,13 +26,14 @@ lexgen.workspace = true
 harness.workspace = true
 lsp.workspace = true
 pack-registry.workspace = true
+playground-server.workspace = true
+query.workspace = true
 recovery.workspace = true
 
 [dev-dependencies]
 generated-json.workspace = true
 incremental.workspace = true
 packs-json.workspace = true
-query.workspace = true
 pretty_assertions.workspace = true
 
 [lints]
