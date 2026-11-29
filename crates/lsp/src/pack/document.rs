@@ -120,6 +120,7 @@ impl Document {
             Ok(tree) => (tree, None),
             Err(message) => (
                 Arc::new(GreenNode {
+                    parse_state: runtime_core::tree::PARSE_STATE_NONE,
                     kind: 0,
                     text_len: 0,
                     has_error: true,
@@ -193,6 +194,7 @@ impl Document {
             Ok(tree) => (tree, None),
             Err(message) => (
                 Arc::new(GreenNode {
+                    parse_state: runtime_core::tree::PARSE_STATE_NONE,
                     kind: 0,
                     text_len: 0,
                     has_error: true,
