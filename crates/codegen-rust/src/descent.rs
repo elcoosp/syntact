@@ -960,6 +960,28 @@ impl<'a> Codegen<'a> {
             self.out,
             "pub const FRAGILE_RULE_KINDS: &[u16] = {fragile_arr};\n"
         );
+        // The §5.4 row 3 margin annotation, exported for the crate's
+        // hosts: the `(node kind, declared extent)` pairs the grammar
+        // declares as lookahead margins — §7.7's recorded-lookahead
+        // reuse predicate (`end + recorded_lookahead_margin <
+        // fragment.to`), consumed by the host's region-reuse gate
+        // (an edit inside a region's peeked window refuses the credit).
+        let margins: Vec<(u16, u32)> = self
+            .lowered
+            .desc
+            .rules
+            .iter()
+            .filter_map(|rule| rule.margin.map(|extent| (rule.node_kind, extent)))
+            .collect();
+        let margins_arr = format_array_margin(&margins);
+        let _ = writeln!(
+            self.out,
+            "/// The `(node kind, declared extent)` pairs declared `margin=…` (§5.4 row 3):\n/// the recorded lookahead extents — §7.7's reuse predicate refuses\n/// incremental reuse when an edit intrudes into the peeked window."
+        );
+        let _ = writeln!(
+            self.out,
+            "pub const RULE_MARGINS: &[(u16, u32)] = {margins_arr};\n"
+        );
         self.out
             .push_str("/// Interpreter state (mirrors `descent::Engine`).\n");
         self.out.push_str("pub struct Engine<'src> {\n");
@@ -1552,6 +1574,16 @@ impl<'a> Codegen<'a> {
 /// Emits `&[3, 4, 5]` — slice context forces u16 inference at the call site.
 fn format_array_u16(items: &[u16]) -> String {
     let inner: Vec<String> = items.iter().map(u16::to_string).collect();
+    format!("&[{}]", inner.join(", "))
+}
+
+/// Format a `&[(u16, u32)]` as a Rust slice literal (the §5.4 row 3
+/// `RULE_MARGINS` export shape: `(node kind, declared extent)` pairs).
+fn format_array_margin(items: &[(u16, u32)]) -> String {
+    let inner: Vec<String> = items
+        .iter()
+        .map(|(kind, extent)| format!("({kind}, {extent})"))
+        .collect();
     format!("&[{}]", inner.join(", "))
 }
 
