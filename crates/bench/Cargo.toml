@@ -173,5 +173,13 @@ harness = false
 name = "cli_playground"
 harness = false
 
+[[bench]]
+name = "missing_markers"
+harness = false
+
+[[bench]]
+name = "red_cursor"
+harness = false
+
 [lints]
 workspace = true
