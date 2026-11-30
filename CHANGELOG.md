@@ -6,6 +6,101 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The dialect gates — §5.4 row 6's `@dialect` end to end
+
+- **gir-syntax** + **gir-ir** + **descent-lower**: the
+  *"`@dialect(name)` gates | all passes | single dialect"* row — with
+  §5.2's manifest (*"manifest.kdl … metadata, capabilities, opt-level,
+  dialects"*) as the declaration half: the `language` node's
+  `dialects="core,lts"` key is this codebase's manifest line, and the
+  rule key `dialect="lts"` is the gate. No surface key, IR field, or
+  consumer existed (grep evidence: the workspace carried no dialect
+  machinery). Now the loader parses the comma-separated `dialects=`
+  key (empty names are `BadValue` shape errors) and the per-rule
+  `dialect=` gate, the render round-trip emits both, and the IR
+  lowering validates the gate as a reference — a rule gating on an
+  undeclared dialect is an error at the rule's span, and
+  `Grammar::validate` refuses hand-built grammars with undeclared
+  gates (`IrError::UndeclaredDialect`). The consumer is the lowering
+  funnel's selection seam: `descent_lower::lower_selected(grammar,
+  &active)` projects dialect-gated rules out of the ONE descriptor
+  program the interpreter runs and the codegen emitter consumes — a
+  gated rule takes no kind, no descriptor entry, and no cold slot
+  under a selection that omits it; references from active rules drop
+  the enclosing `alt` branch (the dialect's shape of the choice) or
+  refuse the lowering (a sequence cannot lose a mandatory element —
+  `DialectInactive`); an unknown active name, an all-inactive
+  alternative set, and an inactive start rule each refuse with their
+  own error. `lower()` is unchanged — every dialect active, the §5.4
+  default-inference column's single dialect, byte-identical behavior
+  for every existing pack. Behavioral gate: the same input parses
+  clean under the selection that admits the gated rule and carries
+  error regions under the one that does not, both byte-faithful (the
+  losslessness invariant holds either way)
+  (`descent-lower/tests/dialect_gates.rs`,
+  `gir-syntax/tests/dialect_gates.rs`,
+  `codegen-rust/tests/dialect_emission.rs` — the emitted `kinds.rs`
+  carries the gated rule's constant only under the admitting
+  selection). Consumer example `crates/cli/examples/dialect_gates.rs`
+  (`cargo run -p cli --example dialect_gates` — one grammar, two
+  programs, two parse shapes); criterion suite
+  `crates/bench/benches/dialect_gates.rs` (unselected vs selected
+  lowering beside the selected parse). The grammar LSP's hover table
+  documents both keys, and the API snapshot is regenerated for the new
+  surface fields, IR fields + builder + error variant, selection
+  entry point, and per-gir-syntax error path.
+
+### The declared lookahead margin — §5.4 row 3's `margin` datum
+
+- **gir-syntax** + **gir-ir** + **descent-lower** + **descent** +
+  **codegen-rust** + **incremental**: the *"`@reuse`, `@fragile`,
+  `margin`, `context_key` | incremental compiler | statement/block-
+  level reuse, 25-char margin"* row's remaining datum. `@reuse`
+  shipped with the surface (issue 030), `@fragile` with the fragile
+  boundary, the context hash with the region-switch reuse key — but
+  `margin` had no surface key, no IR field, no descriptor carrier, and
+  §7.7's reuse predicate list (*"A subtree is reusable iff all hold …
+  `end + recorded_lookahead_margin < fragment.to` (lezer)"*) had no
+  margin consumer. Now the surface key `margin=25` parses (a bare
+  integer byte count; non-integer values are `BadValue` shape errors)
+  and round-trips, `GrammarBuilder::set_margin` carries it into the
+  IR, `RuleDesc::margin` rides the lowering beside `fragile`, and the
+  emitted crate exports the annotated `(kind, extent)` pairs in
+  `RULE_MARGINS` for its hosts. The consumer is the reuse engine's
+  region seam: `Engine::incremental_edit_with_region_margin` takes the
+  host's per-node record — the reused region's boundary plus the
+  recorded lookahead extent (the conservative v0 reading of the
+  declared margin: the whole window is treated as peeked, so the gate
+  over-refuses only inside it and is therefore sound) — and refuses
+  the reuse credit for an edit whose window intrudes into
+  `[end, end + margin)` (`Rejection::LookaheadMargin`, hit/reuse
+  counters zeroed, stream still fresh-lex-identical — the issue 030
+  equivalence gate). The gate earns its keep exactly where the token
+  machinery cannot see the damage: a whitespace-only edit inside the
+  peeked gap leaves every token kind and span intact (the plain region
+  edit would credit it — `fast_path_hits >= 1`), but the region's
+  parse consumed those bytes as lookahead, so a reparse could shape
+  the region differently (the lezer strict-mode discipline, §2.8).
+  The boundary convention mirrors the engine's own damage
+  classification (an edit touching the window's left edge without
+  entering it does not refuse), and an existing `RegionSwitch` refusal
+  stands. Behavioral gate: the same whitespace edit in the peeked gap
+  is credited by the plain region edit and refused by the margin gate
+  with an unchanged stream, while an edit beyond the declared margin
+  passes through byte for byte
+  (`incremental/tests/lookahead_margin.rs`,
+  `gir-syntax/tests/lookahead_margin.rs`,
+  `descent-lower/tests/lookahead_margin.rs`,
+  `codegen-rust/tests/margin_emission.rs`). Consumer example
+  `crates/cli/examples/lookahead_margin.rs`
+  (`cargo run -p cli --example lookahead_margin` — the annotation →
+  descriptor → gate wiring); criterion suite
+  `crates/bench/benches/lookahead_margin.rs` (clear pass-through beside
+  the refused gap edit). The grammar LSP's hover table documents the
+  key, and the API snapshot is regenerated for the new surface field,
+  IR field + builder, descriptor field, rejection variant, engine
+  method, and emitted export.
+
 ### The fragile boundary — §5.4 row 3's `@fragile` end to end
 
 - **gir-syntax** + **gir-ir** + **descent-lower** + **codegen-rust** +
