@@ -86,7 +86,7 @@ fn declared_gate_reaches_the_ir_rule() {
 #[test]
 fn plain_grammar_keeps_the_defaults() {
     let grammar = load_grammar(PLAIN).expect("plain grammar loads");
-    assert!(grammar.dialects.is_empty());
+    assert_eq!(grammar.dialects, [] as [String; 0]);
     assert!(grammar.rules.iter().all(|rule| rule.dialect.is_none()));
 }
 
