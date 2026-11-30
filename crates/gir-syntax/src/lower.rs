@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use gir_ir::{Associativity, Element, Grammar, GrammarBuilder, TokenId};
 
 use crate::doc::{GirDoc, ItemSurf, Marker, RuleKindSurf, TokenKindSurf};
-use crate::error::{ByteSpan, SurfaceError};
+use crate::error::{ByteSpan, SurfaceError, SurfaceWarning};
 
 impl GirDoc {
     /// Lower into the canonical typed IR.
@@ -321,7 +321,25 @@ fn escape_name(text: &str) -> String {
     out
 }
 
+/// Convenience: load KDL text and lower straight to IR, surfacing the
+/// load's non-fatal findings (roadmap §5.1 principle 5's *"unknown
+/// sections are warnings"*) beside the grammar.
+///
+/// # Errors
+/// Anything [`crate::load`] or [`crate::doc::GirDoc::to_grammar`] reports.
+pub fn load_grammar_with_warnings(
+    text: &str,
+) -> Result<(Grammar, Vec<SurfaceWarning>), SurfaceError> {
+    let doc = crate::load(text)?;
+    let warnings = doc.warnings.clone();
+    let grammar = doc.to_grammar()?;
+    Ok((grammar, warnings))
+}
+
 /// Convenience: load KDL text and lower straight to IR.
+///
+/// Callers that also want the load's non-fatal findings
+/// ([`SurfaceWarning`]) use [`load_grammar_with_warnings`].
 ///
 /// # Errors
 /// Anything [`crate::load`] or [`crate::doc::GirDoc::to_grammar`] reports.
