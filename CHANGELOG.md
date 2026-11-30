@@ -6,6 +6,58 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The declared sync sets — §5.4 row 2's surface half
+
+- **gir-syntax**: the `sync="tok,…"` rule annotation — §5.4's
+  annotations-table row *"`@sync [..]`, `@wrap_error`, `insert=[..]` |
+  recovery synthesis | FOLLOW-based sync + cost table defaults"* and
+  §5.3's per-rule `recovery { pair_list { sync=[","] … } }` shape. The
+  inference half shipped with issues 016/026 (`descent_lower::sync_set`
+  prefers the declared tokens when present, else the FOLLOW fixpoint)
+  and the builder seam existed (`GrammarBuilder::add_sync`), but no
+  `.gir` file could declare a set: `gir_ir::Rule::sync` was
+  unreachable from the surface. Now the loader parses the
+  comma-separated key (empty names are `BadValue` shape errors), the
+  IR lowering resolves names against the token table
+  (`UnknownRef` for undeclared ones) and rejects trivia tokens (the
+  clean feed never carries them, so the site could never fire), and
+  the render round-trip emits `sync="close"` — the declared list wins
+  over the FOLLOW inference end to end, engine and emitted parser
+  consuming the same carrier. The behavioral gate: the same malformed
+  input under the declared (narrow) set junk-bumps the offender inside
+  the rule that declared the set, while the inferred set treats it as
+  a sync site — one error site, no junk region
+  (`descent-lower/tests/declared_sync.rs`,
+  `gir-syntax/tests/declared_sync.rs`). Consumer example
+  `crates/cli/examples/declared_sync.rs`
+  (`cargo run -p cli --example declared_sync`); criterion suite
+  `crates/bench/benches/declared_sync.rs` (recovery run + lowering,
+  declared vs inferred).
+
+### The cold placement — §5.4 row 5's `@cold` end to end
+
+- **gir-syntax** + **gir-ir** + **descent-lower** + **codegen-rust** +
+  **descent**: the *"`@cold` on rules | codegen (function placement,
+  `#[cold]`) | error paths auto-cold"* row. The IR field shipped with
+  the workspace scaffold (`gir_ir::Rule::cold`, "placed `#[cold]` by
+  codegen") but nothing set or consumed it. Now the surface key
+  `cold="true"` parses and round-trips; `GrammarBuilder::set_cold`
+  carries it into the IR; `Lowered::cold_of_rule` (parallel to
+  `desc.rules`) hands it to the emitter, which places `#[cold]` on the
+  annotated rule's `fn rule_<n>` — and on the emitted
+  `recover`/`recover_step` in every emission, the §5.4 default column
+  ("error paths auto-cold") plus §2.1's OXC discipline. The
+  interpreter's own recovery paths carry the same attribute. Placement
+  only: the emitted crate compiles through the
+  `emitted_crate_compiles` gate's new cold fixture
+  (`cold_annotated_crate_compiles`), and with the attribute lines
+  removed the cold and plain emissions are byte-equal
+  (`codegen-rust/tests/cold_rules.rs`). Consumer example
+  `crates/cli/examples/cold_rules.rs`
+  (`cargo run -p cli --example cold_rules`); criterion suite
+  `crates/bench/benches/cold_rules.rs` (recovery run + the emission
+  itself).
+
 ### The ambiguity heatmap — §6.2's fourth output artifact
 
 - **gir-analysis** + **lr-shadow** + **cli**: the determinism report's
