@@ -501,6 +501,20 @@ fn build_rule_table(
             node_kind: kind_of_rule[rule.id.0 as usize].expect("node rule has a kind"),
             body,
             sync: sync_set(follow, kind_of_token, rule),
+            // The declared insertion candidates (§5.4 row 2 /
+            // §5.3's `insert=[…]`), remapped into the generated kind
+            // space, declaration order preserved (the engine takes the
+            // first). Empty = the generic missing-marker default.
+            insert: rule
+                .insert
+                .iter()
+                .map(|id| kind_of_token[usize::from(id.0)])
+                .collect(),
+            // The speculative-parse boundary (§5.4 row 3 / issue 030):
+            // §7.7's `!is_fragile` reuse predicate consults the flag
+            // (the emitted crate exports the annotated kinds in
+            // `FRAGILE_RULE_KINDS` for its hosts).
+            fragile: rule.fragile,
             mode_hook: None,
         });
     }
