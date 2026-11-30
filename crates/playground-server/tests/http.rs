@@ -216,6 +216,7 @@ fn response_has_headers_and_length() {
     use playground_server::{Response, serialize_response};
     let wire = serialize_response(&Response {
         status: 200,
+        content_type: "application/json",
         body: "{}".to_owned(),
     });
     let text = String::from_utf8(wire).expect("utf8");
