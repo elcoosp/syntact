@@ -203,6 +203,11 @@ impl Engine<'_, '_, '_> {
     /// convention, no empty ERROR region. The §7.5 site rides along in
     /// both arms: severity, the provenance, and the mismatch-point
     /// expectation captured before anything is consumed.
+    ///
+    /// Auto-cold (roadmap §5.4 row 5's default column / §2.1's OXC
+    /// discipline: error paths are annotated `#[cold]` with no
+    /// grammar annotation required).
+    #[cold]
     fn recover(&mut self, sync: &[u16], depth_budget: &mut u32) {
         let at_eof = self.feed.get(self.pos).is_none();
         let expected = self.expected_here;
@@ -252,6 +257,9 @@ impl Engine<'_, '_, '_> {
     /// manufacturing an empty error. The §7.5 site records the
     /// step-skip provenance and whatever expectation was live when the
     /// alternatives ran out.
+    ///
+    /// Auto-cold like [`Engine::recover`] (§5.4 row 5's default column).
+    #[cold]
     fn recover_step(&mut self) {
         if self.feed.get(self.pos).is_none() {
             return;
