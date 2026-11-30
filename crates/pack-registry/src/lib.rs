@@ -26,6 +26,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use runtime_core::events::Event;
+use runtime_core::language::{Language, parse_fn};
 use runtime_core::tree::GreenNode;
 
 /// A pack's lossless parse entry point (every shipped pack exposes
@@ -63,6 +64,38 @@ pub struct PackEntry {
     pub root_kind: u16,
 }
 
+impl PackEntry {
+    /// Build an entry from a pack's
+    /// [`Language`] impl (roadmap §8's
+    /// trait sketch wired into the registry): the entry's name is
+    /// [`Language::NAME`] (no duplicate literal), the parse is the trait
+    /// behind the structural fn shape
+    /// ([`runtime_core::language::parse_fn`] — no dispatch layer), and
+    /// the §9.5 compile-time ABI pin rides the pack crate's own
+    /// `const _: () = <Pack as Pinned>::PIN;` item. Everything the trait
+    /// does not carry (LSP identity, event stream, diagnostics, root
+    /// kind) stays an explicit argument — the registry is data, not
+    /// behavior.
+    #[must_use]
+    pub fn for_language<L: Language<Green = Arc<GreenNode>>>(
+        language_id: &'static str,
+        extensions: &'static [&'static str],
+        parse_events: ParseEventsFn,
+        error_message: ErrorMessageFn,
+        root_kind: u16,
+    ) -> Self {
+        Self {
+            name: L::NAME,
+            language_id,
+            extensions,
+            parse: parse_fn::<L>(),
+            parse_events,
+            error_message,
+            root_kind,
+        }
+    }
+}
+
 /// The pack registry (fixed registration order — deterministic).
 #[derive(Debug, Default, Clone)]
 pub struct PackRegistry {
@@ -87,119 +120,76 @@ impl PackRegistry {
     #[must_use]
     pub fn reference() -> Self {
         let mut registry = Self::new();
-        let entries: [(
-            &'static str,
-            &'static str,
-            &'static [&'static str],
-            ParseFn,
-            ParseEventsFn,
-            ErrorMessageFn,
-            u16,
-        ); 10] = [
-            (
-                "json",
-                "json",
-                &["json"][..],
-                packs_json::parse,
-                packs_json::reference::parse_events,
-                packs_json::reference::error_message,
-                packs_json::reference::ROOT_KIND,
-            ),
-            (
-                "toml",
-                "toml",
-                &["toml"][..],
-                packs_toml::parse,
-                packs_toml::reference::parse_events,
-                packs_toml::reference::error_message,
-                packs_toml::ROOT_KIND,
-            ),
-            (
-                "python",
-                "python",
-                &["py"][..],
-                packs_python::parse,
-                packs_python::reference::parse_events,
-                packs_python::reference::error_message,
-                packs_python::ROOT_KIND,
-            ),
-            (
-                "typescript",
-                "typescript",
-                &["ts", "tsx", "mts", "cts"][..],
-                packs_typescript::parse,
-                packs_typescript::reference::parse_events,
-                packs_typescript::reference::error_message,
-                packs_typescript::ROOT_KIND,
-            ),
-            (
-                "rust",
-                "rust",
-                &["rs"][..],
-                packs_rust::parse,
-                packs_rust::reference::parse_events,
-                packs_rust::reference::error_message,
-                packs_rust::ROOT_KIND,
-            ),
-            (
-                "c",
-                "c",
-                &["c", "h"][..],
-                packs_c::parse,
-                packs_c::reference::parse_events,
-                packs_c::reference::error_message,
-                packs_c::ROOT_KIND,
-            ),
-            (
-                "sql",
-                "sql",
-                &["sql"][..],
-                packs_sql::parse,
-                packs_sql::reference::parse_events,
-                packs_sql::reference::error_message,
-                packs_sql::ROOT_KIND,
-            ),
-            (
-                "ini",
-                "ini",
-                &["ini"][..],
-                packs_ini::parse,
-                packs_ini::reference::parse_events,
-                packs_ini::reference::error_message,
-                packs_ini::ROOT_KIND,
-            ),
-            (
-                "csv",
-                "csv",
-                &["csv"][..],
-                packs_csv::parse,
-                packs_csv::reference::parse_events,
-                packs_csv::reference::error_message,
-                packs_csv::ROOT_KIND,
-            ),
-            (
-                "markdown",
-                "markdown",
-                &["md", "markdown"][..],
-                packs_markdown::parse,
-                packs_markdown::reference::parse_events,
-                packs_markdown::reference::error_message,
-                packs_markdown::ROOT_KIND,
-            ),
-        ];
-        for (name, language_id, extensions, parse, parse_events, error_message, root_kind) in
-            entries
-        {
-            registry.register(PackEntry {
-                name,
-                language_id,
-                extensions,
-                parse,
-                parse_events,
-                error_message,
-                root_kind,
-            });
-        }
+        registry.register(PackEntry::for_language::<packs_json::Json>(
+            "json",
+            &["json"][..],
+            packs_json::reference::parse_events,
+            packs_json::reference::error_message,
+            packs_json::reference::ROOT_KIND,
+        ));
+        registry.register(PackEntry::for_language::<packs_toml::Toml>(
+            "toml",
+            &["toml"][..],
+            packs_toml::reference::parse_events,
+            packs_toml::reference::error_message,
+            packs_toml::ROOT_KIND,
+        ));
+        registry.register(PackEntry::for_language::<packs_python::Python>(
+            "python",
+            &["py"][..],
+            packs_python::reference::parse_events,
+            packs_python::reference::error_message,
+            packs_python::ROOT_KIND,
+        ));
+        registry.register(PackEntry::for_language::<packs_typescript::TypeScript>(
+            "typescript",
+            &["ts", "tsx", "mts", "cts"][..],
+            packs_typescript::reference::parse_events,
+            packs_typescript::reference::error_message,
+            packs_typescript::ROOT_KIND,
+        ));
+        registry.register(PackEntry::for_language::<packs_rust::Rust>(
+            "rust",
+            &["rs"][..],
+            packs_rust::reference::parse_events,
+            packs_rust::reference::error_message,
+            packs_rust::ROOT_KIND,
+        ));
+        registry.register(PackEntry::for_language::<packs_c::C>(
+            "c",
+            &["c", "h"][..],
+            packs_c::reference::parse_events,
+            packs_c::reference::error_message,
+            packs_c::ROOT_KIND,
+        ));
+        registry.register(PackEntry::for_language::<packs_sql::Sql>(
+            "sql",
+            &["sql"][..],
+            packs_sql::reference::parse_events,
+            packs_sql::reference::error_message,
+            packs_sql::ROOT_KIND,
+        ));
+        registry.register(PackEntry::for_language::<packs_ini::Ini>(
+            "ini",
+            &["ini"][..],
+            packs_ini::reference::parse_events,
+            packs_ini::reference::error_message,
+            packs_ini::ROOT_KIND,
+        ));
+        registry.register(PackEntry::for_language::<packs_csv::Csv>(
+            "csv",
+            &["csv"][..],
+            packs_csv::reference::parse_events,
+            packs_csv::reference::error_message,
+            packs_csv::ROOT_KIND,
+        ));
+        registry.register(PackEntry::for_language::<packs_markdown::Markdown>(
+            "markdown",
+            &["md", "markdown"][..],
+            packs_markdown::reference::parse_events,
+            packs_markdown::reference::error_message,
+            packs_markdown::ROOT_KIND,
+        ));
         registry
     }
 
