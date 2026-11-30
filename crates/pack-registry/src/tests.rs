@@ -180,6 +180,7 @@ fn custom_registries_register_in_order() {
         parse: packs_json::parse,
         parse_events: packs_json::reference::parse_events,
         error_message: packs_json::reference::error_message,
+        root_kind: packs_json::reference::ROOT_KIND,
     });
     assert_eq!(registry.len(), 1);
     assert_eq!(registry.get("json").expect("registered").name, "json");
