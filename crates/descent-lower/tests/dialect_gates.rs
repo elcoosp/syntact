@@ -74,9 +74,8 @@ fn the_selection_projects_the_gated_rule_out() {
         selected.kind_of_rule[1], None,
         "the gated rule takes no kind in the selected program"
     );
-    assert_eq!(
+    assert!(
         selected.kind_of_rule[2].is_some() && selected.kind_of_rule[0].is_some(),
-        true,
         "the ungated rules keep their kinds"
     );
     assert_eq!(
