@@ -362,8 +362,14 @@ pub fn annotation_doc(word: &str) -> Option<&'static str> {
         "sync" => {
             "`sync=\"tok,…\"` declares the rule's recovery stop set — wins over the FOLLOW-derived default (roadmap §5.4 row 2)."
         }
+        "insert" => {
+            "`insert=\"tok,…\"` declares the tokens a missing-item site inside the rule may materialize — the first declared candidate becomes a typed zero-width marker instead of the generic MISSING sentinel (roadmap §5.4 row 2)."
+        }
         "cold" => {
             "`cold=\"true\"` places the rule's emitted parser function `#[cold]`; recovery paths are cold without it (roadmap §5.4 row 5)."
+        }
+        "fragile" => {
+            "`fragile=\"true\"` marks the rule a speculative-parse boundary — §7.7's `!is_fragile` reuse predicate refuses incremental reuse for the rule's regions (roadmap §5.4 row 3)."
         }
         "allow-ambiguous" => {
             "`allow-ambiguous=\"true\"` accepts the rule's ambiguous regions as GLR island candidates instead of table fallback (roadmap §6.2, ADR-007)."
