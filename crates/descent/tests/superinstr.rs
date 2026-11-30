@@ -39,6 +39,8 @@ fn fixture_desc() -> Desc {
             node_kind: 10,
             body: Pat::Seq(vec![Pat::Tok(tk::A), Pat::Tok(tk::B)]),
             sync: vec![tk::C],
+            insert: Vec::new(),
+            fragile: false,
             mode_hook: None,
         }],
         exprs: Vec::new(),
