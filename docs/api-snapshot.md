@@ -219,6 +219,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/desc.rs: pub sync: Vec<u16>,
 - src/desc.rs: pub insert: Vec<u16>,
 - src/desc.rs: pub fragile: bool,
+- src/desc.rs: pub margin: Option<u32>,
 - src/desc.rs: pub mode_hook: Option<u16>,
 - src/desc.rs: pub struct PrattDesc {
 - src/desc.rs: pub atom: Pat,
@@ -295,6 +296,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub bracket_pairs: Vec<(u16, u16)>,
 - src/lib.rs: pub cold_of_rule: Vec<bool>,
 - src/lib.rs: pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
+- src/lib.rs: pub fn lower_selected(grammar: &Grammar, active: &[String]) -> Result<Lowered, LowerError> {
 - src/lib.rs: pub fn feed(&self, scanner: &Scanner, source: &str) -> Vec<(u16, Range<u32>)> {
 
 ## crates/generated-json
@@ -438,6 +440,8 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/ir.rs: pub cold: bool,
 - src/ir.rs: pub fragile: bool,
 - src/ir.rs: pub wrap_error: bool,
+- src/ir.rs: pub margin: Option<u32>,
+- src/ir.rs: pub dialect: Option<String>,
 - src/ir.rs: pub pratt: Option<PrattHint>,
 - src/ir.rs: pub allow_ambiguous: bool,
 - src/ir.rs: pub sync: Vec<TokenId>,
@@ -447,6 +451,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/ir.rs: pub version: String,
 - src/ir.rs: pub extensions: Vec<String>,
 - src/ir.rs: pub unicode: bool,
+- src/ir.rs: pub dialects: Vec<String>,
 - src/ir.rs: pub tokens: Vec<TokenDef>,
 - src/ir.rs: pub rules: Vec<Rule>,
 - src/ir.rs: pub start: RuleId,
@@ -478,6 +483,9 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/ir.rs: pub fn set_reuse(&mut self, id: RuleId, reuse: bool) -> &mut Self {
 - src/ir.rs: pub fn set_cold(&mut self, id: RuleId, cold: bool) -> &mut Self {
 - src/ir.rs: pub fn set_fragile(&mut self, id: RuleId, fragile: bool) -> &mut Self {
+- src/ir.rs: pub fn set_margin(&mut self, id: RuleId, margin: u32) -> &mut Self {
+- src/ir.rs: pub fn dialect(&mut self, name: &str) -> &mut Self {
+- src/ir.rs: pub fn set_dialect_rule(&mut self, id: RuleId, dialect: &str) -> &mut Self {
 - src/ir.rs: pub fn set_list(&mut self, id: RuleId, list: bool) -> &mut Self {
 - src/ir.rs: pub fn set_wrap_error(&mut self, id: RuleId, wrap_error: bool) -> &mut Self {
 - src/ir.rs: pub fn set_pratt(&mut self, id: RuleId, hint: PrattHint) -> &mut Self {
@@ -507,6 +515,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/doc.rs: pub version: String,
 - src/doc.rs: pub extensions: Vec<String>,
 - src/doc.rs: pub unicode: bool,
+- src/doc.rs: pub dialects: Vec<String>,
 - src/doc.rs: pub span: ByteSpan,
 - src/doc.rs: pub enum TokenKindSurf {
 - src/doc.rs: pub struct TokenDecl {
@@ -542,6 +551,8 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/doc.rs: pub insert: Vec<String>,
 - src/doc.rs: pub cold: bool,
 - src/doc.rs: pub fragile: bool,
+- src/doc.rs: pub margin: Option<u32>,
+- src/doc.rs: pub dialect: Option<String>,
 - src/doc.rs: pub pratt: Option<PrattHint>,
 - src/doc.rs: pub span: ByteSpan,
 - src/doc.rs: pub name_span: ByteSpan,
@@ -773,6 +784,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/engine.rs: pub fn incremental_edit_with_states(
 - src/engine.rs: pub fn incremental_edit_with_region(
 - src/engine.rs: pub fn incremental_edit_with_region_safety(
+- src/engine.rs: pub fn incremental_edit_with_region_margin(
 - src/engine.rs: pub fn shift_range(range: &Range<u32>, delta: i64) -> Range<u32> {
 - src/engine.rs: pub fn reused_subtree_bytes(tokens: &[(u16, Range<u32>)], changed: &[Range<usize>]) -> usize {
 - src/lib.rs: pub mod diff;
