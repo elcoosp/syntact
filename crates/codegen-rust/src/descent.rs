@@ -938,6 +938,28 @@ impl<'a> Codegen<'a> {
         self.out
             .push_str("/// The diagnostic side-table index meaning \"syntax error\".\n");
         self.out.push_str("pub const DIAG_SYNTAX: u32 = 0;\n\n");
+        // The §5.4 row 3 fragile annotation, exported for the crate's
+        // hosts: the node kinds the grammar declares as
+        // speculative-parse boundaries — §7.7's `!is_fragile` reuse
+        // predicate list, consumed by the host's region-reuse gate
+        // (a `fragile="true"` rule's regions never reuse).
+        let fragile_kinds: Vec<u16> = self
+            .lowered
+            .desc
+            .rules
+            .iter()
+            .filter(|rule| rule.fragile)
+            .map(|rule| rule.node_kind)
+            .collect();
+        let fragile_arr = format_array_u16(&fragile_kinds);
+        let _ = writeln!(
+            self.out,
+            "/// The node kinds declared `fragile=\"true\"` (§5.4 row 3):\n/// speculative-parse boundaries — §7.7's `!is_fragile` reuse\n/// predicate refuses incremental reuse for regions rooted here."
+        );
+        let _ = writeln!(
+            self.out,
+            "pub const FRAGILE_RULE_KINDS: &[u16] = {fragile_arr};\n"
+        );
         self.out
             .push_str("/// Interpreter state (mirrors `descent::Engine`).\n");
         self.out.push_str("pub struct Engine<'src> {\n");
@@ -1022,11 +1044,16 @@ impl<'a> Codegen<'a> {
         // ERROR region around placeable garbage, a zero-width MISSING
         // marker at prev_token_end for a missing mandatory item (EOF or
         // a sync-protected closer; the §7.5 missing-marker convention).
+        // The marker's kind is the declared insertion set's business
+        // (§5.4 row 2 / §5.3's `insert=[…]`): the first declared
+        // candidate materializes as its own kind (author order =
+        // priority); an empty declaration keeps the generic sentinel.
         // Auto-cold (§5.4 row 5's default column / §2.1: error paths
         // annotated #[cold]) — no grammar annotation required.
         self.out.push_str("    #[cold]\n");
-        self.out
-            .push_str("    fn recover(&mut self, sync: &[u16], depth_budget: &mut u32) {\n");
+        self.out.push_str(
+            "    fn recover(&mut self, sync: &[u16], insert: &[u16], depth_budget: &mut u32) {\n",
+        );
         self.out.push_str("        self.errors += 1;\n");
         self.out
             .push_str("        self.events.push(Event::Error { diag: DIAG_SYNTAX });\n");
@@ -1046,10 +1073,12 @@ impl<'a> Codegen<'a> {
         self.out
             .push_str("                let at = self.last_end;\n");
         self.out.push_str(
-            "                self.events.push(Event::Token { kind: MISSING_KIND, n_raw: 1 });\n",
+            "                let kind = insert.first().copied().unwrap_or(MISSING_KIND);\n",
         );
         self.out
-            .push_str("                self.tokens.push((MISSING_KIND, at..at));\n");
+            .push_str("                self.events.push(Event::Token { kind, n_raw: 1 });\n");
+        self.out
+            .push_str("                self.tokens.push((kind, at..at));\n");
         self.out.push_str("            }\n");
         self.out.push_str("        }\n");
         self.out
@@ -1128,12 +1157,14 @@ impl<'a> Codegen<'a> {
             let sync = &rule.sync;
             let kind = rule.node_kind;
             let sync_arr = format_array_u16(sync);
+            let insert_arr = format_array_u16(&rule.insert);
             let body_label = rule_labels[id];
             if self.lowered.cold_of_rule[id] {
                 let _ = writeln!(self.out, "    #[cold]");
             }
             let _ = writeln!(self.out, "    fn rule_{id}(&mut self) -> bool {{");
             let _ = writeln!(self.out, "        let sync: &[u16] = {sync_arr};");
+            let _ = writeln!(self.out, "        let insert: &[u16] = {insert_arr};");
             let _ = writeln!(
                 self.out,
                 "        self.events.push(Event::Start {{ kind: {kind}, forward_parent: None }});"
@@ -1145,7 +1176,10 @@ impl<'a> Codegen<'a> {
                 self.out,
                 "        if !self.pat_{body_label}(sync) && (self.pos != start_pos || self.events.len() > start_events + 1) {{"
             );
-            let _ = writeln!(self.out, "            self.recover(sync, &mut budget);");
+            let _ = writeln!(
+                self.out,
+                "            self.recover(sync, insert, &mut budget);"
+            );
             let _ = writeln!(self.out, "        }}");
             let _ = writeln!(self.out, "        self.events.push(Event::Finish);");
             let _ = writeln!(self.out, "        true");
@@ -1196,7 +1230,10 @@ impl<'a> Codegen<'a> {
                 "            if !self.pat_tok(group_close, &[]) {{"
             );
             let _ = writeln!(self.out, "                let mut budget: u32 = 4;");
-            let _ = writeln!(self.out, "                self.recover(&[], &mut budget);");
+            let _ = writeln!(
+                self.out,
+                "                self.recover(&[], &[], &mut budget);"
+            );
             let _ = writeln!(self.out, "            }}");
             let _ = writeln!(self.out, "        }} else {{");
             let _ = writeln!(
@@ -1238,7 +1275,7 @@ impl<'a> Codegen<'a> {
             let _ = writeln!(self.out, "                    let mut budget: u32 = 4;");
             let _ = writeln!(
                 self.out,
-                "                    self.recover(&[], &mut budget);"
+                "                    self.recover(&[], &[], &mut budget);"
             );
             let _ = writeln!(self.out, "                }}");
             let _ = writeln!(self.out, "                self.events.push(Event::Finish);");
