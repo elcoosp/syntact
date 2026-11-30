@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use runtime_core::ERROR_KIND;
+use runtime_core::diagnostic::{ErrorDetail, ExpectedToken, RepairProvenance, Severity};
 use runtime_core::events::{self, Event};
 use runtime_core::input::Source;
 use runtime_core::sink::{TriviaRecord, drive_sink};
@@ -17,9 +18,15 @@ use runtime_core::tree::{GreenNode, NodeCache, TreeBuilder};
 use crate::kinds;
 use crate::token_kinds as tk;
 
-/// Diagnostic side-table index meaning "syntax error" — the only message
-/// the v0 reference parser emits (resolved by [`error_message`]).
+/// Diagnostic side-table index for the generic "syntax error" message —
+/// sites with no precise expectation (resolved by [`error_message`]).
 pub const DIAG_SYNTAX: u32 = 0;
+/// Diagnostic index for the pack's resync funnel: the sync-set
+/// boundaries are what the enclosing context accepts next.
+pub const DIAG_RESYNC: u32 = 1;
+/// Diagnostic index for the progress-forcing byte skip: nothing
+/// precise is expected, the provenance is the step-skip layer.
+pub const DIAG_FORCE: u32 = 2;
 
 /// Maximum nesting depth the recursive-descent parser will follow
 /// (blocks cycle on `{`, expressions cycle `parse_expr_bp → unary /
@@ -30,13 +37,74 @@ pub const DIAG_SYNTAX: u32 = 0;
 /// classic stack-smash `DoS` and MUST NOT reach the stack.
 pub const MAX_DEPTH: usize = 512;
 
-/// Resolve a diagnostic side-table index to its message text.
+/// The §7.5 per-site diagnostics (roadmap §7.5: "every error event
+/// carries the expected set … rendered \"expected one of `;`, `}`, end
+/// of input\" — biome's `expected_token_any` format), a severity, and
+/// repair provenance"). Index `N` documents the diagnostic with
+/// side-table index `N`; [`error_message`] resolves the display text
+/// and [`error_detail`] hands out the structured form.
+pub static DIAG_DETAILS: &[ErrorDetail] = &[
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[],
+        at_eof: false,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error — expected one of `;`, `)`, `]`, `}`, `{`, end of input",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[
+            ExpectedToken {
+                kind: tk::SEMI,
+                display: ";",
+            },
+            ExpectedToken {
+                kind: tk::RPAREN,
+                display: ")",
+            },
+            ExpectedToken {
+                kind: tk::RBRACKET,
+                display: "]",
+            },
+            ExpectedToken {
+                kind: tk::RBRACE,
+                display: "}",
+            },
+            ExpectedToken {
+                kind: tk::LBRACE,
+                display: "{",
+            },
+        ],
+        at_eof: true,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error",
+        severity: Severity::Error,
+        provenance: RepairProvenance::RecoverStep,
+        expected: &[],
+        at_eof: false,
+    },
+];
+
+/// Resolve a diagnostic side-table index to its message text (the
+/// §7.5 enriched text when the site carries an expected set).
 #[must_use]
 pub fn error_message(diag: u32) -> &'static str {
-    match diag {
-        DIAG_SYNTAX => "syntax error",
-        _ => "unknown diagnostic",
-    }
+    DIAG_DETAILS
+        .get(diag as usize)
+        .map_or("unknown diagnostic", |detail| detail.message)
+}
+
+/// Resolve a diagnostic side-table index to its structured §7.5 detail
+/// (severity, repair provenance, expected set).
+#[must_use]
+pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
+    DIAG_DETAILS.get(diag as usize)
 }
 
 /// Parse TypeScript-subset source into the raw event stream:
@@ -235,9 +303,9 @@ impl<'s> Parser<'s> {
     /// `;`, a bracket closer, or EOF; a stray non-closer byte rides the
     /// error region when `consume_stray` (progress is guaranteed by the
     /// structural loops consuming the boundary or by the loop guards).
-    fn fail_skip(&mut self, start: u32, consume_stray: bool) {
+    fn fail_skip(&mut self, start: u32, consume_stray: bool, diag: u32) {
         self.errors += 1;
-        self.events.push(Event::Error { diag: DIAG_SYNTAX });
+        self.events.push(Event::Error { diag });
         self.events.push(Event::Start {
             kind: ERROR_KIND,
             forward_parent: None,
@@ -274,7 +342,7 @@ impl<'s> Parser<'s> {
         }
         self.pos += 1;
         self.errors += 1;
-        self.events.push(Event::Error { diag: DIAG_SYNTAX });
+        self.events.push(Event::Error { diag: DIAG_FORCE });
         self.events.push(Event::Start {
             kind: ERROR_KIND,
             forward_parent: None,
@@ -683,7 +751,7 @@ impl<'s> Parser<'s> {
                     }
                     if self.peek().is_none() {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                         break;
                     }
                     self.events.push(Event::Start {
@@ -697,7 +765,7 @@ impl<'s> Parser<'s> {
                         self.bump_string();
                     } else {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     }
                     self.skip_trivia();
                     if self.peek_kw("as") {
@@ -718,7 +786,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACE, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             }
             self.skip_trivia();
@@ -728,7 +796,7 @@ impl<'s> Parser<'s> {
                 self.bump_string();
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         }
         self.events.push(Event::Finish);
@@ -756,7 +824,7 @@ impl<'s> Parser<'s> {
                 self.bump_string();
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else if self.peek() == Some(b'{') {
             self.bump(tk::LBRACE, 1);
@@ -767,7 +835,7 @@ impl<'s> Parser<'s> {
                 }
                 if self.peek().is_none() {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                     break;
                 }
                 self.events.push(Event::Start {
@@ -794,7 +862,7 @@ impl<'s> Parser<'s> {
                 self.bump(tk::RBRACE, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             self.skip_trivia();
             if self.peek_kw("from") {
@@ -835,11 +903,11 @@ impl<'s> Parser<'s> {
                 self.bump(tk::RBRACE, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -869,7 +937,7 @@ impl<'s> Parser<'s> {
                 self.bump_string();
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             self.skip_trivia();
             if self.peek() == Some(b'?') {
@@ -901,7 +969,7 @@ impl<'s> Parser<'s> {
                     }
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             } else if self.peek() == Some(b':') {
                 self.bump(tk::COLON, 1);
@@ -909,7 +977,7 @@ impl<'s> Parser<'s> {
                 self.parse_type();
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             self.events.push(Event::Finish);
             self.skip_trivia();
@@ -944,7 +1012,7 @@ impl<'s> Parser<'s> {
             self.parse_type();
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -959,7 +1027,7 @@ impl<'s> Parser<'s> {
             }
             if self.peek().is_none() {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
                 break;
             }
             self.events.push(Event::Start {
@@ -1003,7 +1071,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::GT, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -1030,7 +1098,7 @@ impl<'s> Parser<'s> {
                 }
                 if self.peek().is_none() {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                     break;
                 }
                 self.events.push(Event::Start {
@@ -1057,11 +1125,11 @@ impl<'s> Parser<'s> {
                 self.bump(tk::RBRACE, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -1109,11 +1177,11 @@ impl<'s> Parser<'s> {
                 self.bump(tk::RBRACE, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -1161,7 +1229,7 @@ impl<'s> Parser<'s> {
                     self.bump_string();
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                     self.events.push(Event::Finish);
                     if self.pos == before {
                         self.force_byte();
@@ -1241,7 +1309,7 @@ impl<'s> Parser<'s> {
             self.parse_params();
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.skip_trivia();
         if self.peek() == Some(b':') {
@@ -1254,7 +1322,7 @@ impl<'s> Parser<'s> {
             self.parse_block();
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -1295,7 +1363,7 @@ impl<'s> Parser<'s> {
                     let n = self.scan_name_len();
                     if n == 0 {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     } else {
                         self.bump(tk::NAME, n);
                         self.skip_trivia();
@@ -1329,7 +1397,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::RPAREN, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -1390,7 +1458,7 @@ impl<'s> Parser<'s> {
                     }
                     if self.peek().is_none() {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                         break;
                     }
                     self.events.push(Event::Start {
@@ -1406,7 +1474,7 @@ impl<'s> Parser<'s> {
                         self.bump(tk::NAME, n);
                     } else {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     }
                     self.skip_trivia();
                     if self.peek() == Some(b':') {
@@ -1427,7 +1495,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACE, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.wrap_node(mark, kinds::OBJECT);
             }
@@ -1441,7 +1509,7 @@ impl<'s> Parser<'s> {
                     }
                     if self.peek().is_none() {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                         break;
                     }
                     if self.starts_with(b"...") {
@@ -1461,7 +1529,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACKET, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.wrap_node(mark, kinds::ARRAY);
             }
@@ -1489,11 +1557,11 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RPAREN, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             self.parse_stmt_body();
             self.skip_trivia();
@@ -1523,11 +1591,11 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RPAREN, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             self.parse_stmt_body();
             self.events.push(Event::Finish);
@@ -1554,7 +1622,7 @@ impl<'s> Parser<'s> {
             self.skip_trivia();
             if self.newline_before_token() || matches!(self.peek(), None | Some(b';')) {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             } else {
                 self.parse_expr_bp(0);
             }
@@ -1608,11 +1676,11 @@ impl<'s> Parser<'s> {
                 self.bump(tk::RPAREN, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.skip_trivia();
         if self.peek() == Some(b'{') {
@@ -1630,11 +1698,11 @@ impl<'s> Parser<'s> {
                 self.bump(tk::RBRACE, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -1658,7 +1726,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -1692,7 +1760,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RPAREN, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.skip_trivia();
             }
@@ -1714,7 +1782,7 @@ impl<'s> Parser<'s> {
             self.parse_block();
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -1739,15 +1807,15 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RPAREN, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -1807,7 +1875,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RPAREN, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.parse_stmt_body();
                 self.events.push(Event::Finish);
@@ -1817,7 +1885,7 @@ impl<'s> Parser<'s> {
                 self.bump(tk::SEMI, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             // Condition.
             self.skip_trivia();
@@ -1829,7 +1897,7 @@ impl<'s> Parser<'s> {
                 self.bump(tk::SEMI, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             // Update.
             self.skip_trivia();
@@ -1841,11 +1909,11 @@ impl<'s> Parser<'s> {
                 self.bump(tk::RPAREN, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_stmt_body();
         self.events.push(Event::Finish);
@@ -1854,7 +1922,7 @@ impl<'s> Parser<'s> {
     fn parse_block(&mut self) {
         if self.depth >= MAX_DEPTH {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
             return;
         }
         self.depth += 1;
@@ -1882,11 +1950,11 @@ impl<'s> Parser<'s> {
                 self.bump(tk::RBRACE, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
         self.depth -= 1;
@@ -1906,7 +1974,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::NAME, n);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -1916,11 +1984,11 @@ impl<'s> Parser<'s> {
                 self.bump(tk::STRING, n);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -1954,7 +2022,7 @@ impl<'s> Parser<'s> {
     fn parse_type_atom(&mut self) {
         if self.depth >= MAX_DEPTH {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
             return;
         }
         self.depth += 1;
@@ -1977,7 +2045,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACE, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.wrap_node(mark, kinds::OBJECT);
                 self.parse_type_array_suffix(mark);
@@ -2036,7 +2104,7 @@ impl<'s> Parser<'s> {
                         self.bump(tk::RPAREN, 1);
                     } else {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     }
                     self.skip_trivia();
                     if self.peek() == Some(b'=') && self.at(1) == Some(b'>') {
@@ -2045,7 +2113,7 @@ impl<'s> Parser<'s> {
                         self.parse_type();
                     } else {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     }
                     self.wrap_node(mark, kinds::TYPE_FN);
                 } else {
@@ -2057,7 +2125,7 @@ impl<'s> Parser<'s> {
                         self.bump(tk::RPAREN, 1);
                     } else {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     }
                     self.wrap_node(mark, kinds::TYPE_GROUP);
                 }
@@ -2073,7 +2141,7 @@ impl<'s> Parser<'s> {
                     }
                     if self.peek().is_none() {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                         break;
                     }
                     self.parse_type();
@@ -2089,7 +2157,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACKET, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.wrap_node(mark, kinds::TYPE_TUPLE);
                 self.parse_type_array_suffix(mark);
@@ -2101,7 +2169,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::NUMBER, n);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             }
             Some(_)
@@ -2127,7 +2195,7 @@ impl<'s> Parser<'s> {
             }
             None => {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         }
     }
@@ -2172,7 +2240,7 @@ impl<'s> Parser<'s> {
                 }
                 if self.peek().is_none() {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                     break;
                 }
                 self.parse_type();
@@ -2201,7 +2269,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACKET, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.events.insert(
                     mark,
@@ -2227,7 +2295,7 @@ impl<'s> Parser<'s> {
     fn parse_expr_bp(&mut self, min_bp: u8) {
         if self.depth >= MAX_DEPTH {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
             return;
         }
         self.depth += 1;
@@ -2264,7 +2332,7 @@ impl<'s> Parser<'s> {
                 self.parse_expr_bp(0);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             self.wrap_node(mark, kinds::CONDITIONAL);
         }
@@ -2313,7 +2381,7 @@ impl<'s> Parser<'s> {
                         self.bump(tk::RBRACKET, 1);
                     } else {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     }
                     self.wrap_node(mark, kinds::INDEX);
                 }
@@ -2354,7 +2422,7 @@ impl<'s> Parser<'s> {
                                 self.bump(tk::RBRACKET, 1);
                             } else {
                                 let start = self.pos;
-                                self.fail_skip(start, true);
+                                self.fail_skip(start, true, DIAG_RESYNC);
                             }
                             self.wrap_node(mark, kinds::INDEX);
                         }
@@ -2404,7 +2472,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::RPAREN, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -2424,7 +2492,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::ARROW_FN, 2);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_arrow_body();
         self.wrap_node(mark, kinds::ARROW);
@@ -2647,7 +2715,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::NUMBER, n);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             }
             Some(b'"' | b'\'') => self.bump_string(),
@@ -2663,7 +2731,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RPAREN, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             }
             Some(b'[') => {
@@ -2676,7 +2744,7 @@ impl<'s> Parser<'s> {
                     }
                     if self.peek().is_none() {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                         break;
                     }
                     if self.starts_with(b"...") {
@@ -2696,7 +2764,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACKET, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.wrap_node(mark, kinds::ARRAY);
             }
@@ -2710,7 +2778,7 @@ impl<'s> Parser<'s> {
                     }
                     if self.peek().is_none() {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                         break;
                     }
                     if self.starts_with(b"...") {
@@ -2737,7 +2805,7 @@ impl<'s> Parser<'s> {
                             self.bump(tk::RBRACKET, 1);
                         } else {
                             let start = self.pos;
-                            self.fail_skip(start, true);
+                            self.fail_skip(start, true, DIAG_RESYNC);
                         }
                     } else {
                         self.bump_name();
@@ -2761,13 +2829,13 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACE, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.wrap_node(mark, kinds::OBJECT);
             }
             _ => {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         }
     }
@@ -2817,13 +2885,13 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACE, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 continue;
             }
             // Unterminated: one tolerated error.
             let start = self.pos;
-            self.fail_skip(start, false);
+            self.fail_skip(start, false, DIAG_RESYNC);
             self.events.push(Event::Finish);
             return;
         }
