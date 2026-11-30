@@ -230,4 +230,9 @@ pub struct GirDoc {
     pub tokens: Vec<TokenDecl>,
     /// Declared rules, in surface order.
     pub rules: Vec<RuleDecl>,
+    /// Non-fatal findings recorded during the load, in document order
+    /// (roadmap §5.1 principle 5's *"unknown sections are warnings"*
+    /// forward-compat contract): the load succeeded, the offending
+    /// section was skipped, and the consumer decides what to print.
+    pub warnings: Vec<crate::SurfaceWarning>,
 }
