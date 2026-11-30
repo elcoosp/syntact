@@ -69,6 +69,16 @@ impl GreenChild {
 /// state (hand-built trees, tokenless regions, unstamped feeds).
 pub const PARSE_STATE_NONE: u32 = u32::MAX;
 
+/// The recovery cost one ERROR region adds (tree-sitter's
+/// `ERROR_COST_PER_RECOVERY` constant — roadmap §7.6's per-node error
+/// bookkeeping, the field tree-sitter's changed-range diff and reuse
+/// checks consume).
+pub const ERROR_COST_PER_RECOVERY: u32 = 500;
+
+/// The cost one missing token adds (tree-sitter's
+/// `ERROR_COST_PER_MISSING`, §7.6's bookkeeping).
+pub const ERROR_COST_PER_MISSING: u32 = 110;
+
 /// An immutable green node: kind, accumulated text length, children.
 #[derive(Debug, Clone)]
 pub struct GreenNode {
@@ -91,13 +101,33 @@ pub struct GreenNode {
     /// unaffected): a state mismatch can only ever *reject* reuse, so a
     /// shared instance keeping the canonical state stays sound.
     pub parse_state: u32,
+    /// The §7.6 error/recovery bookkeeping: the subtree's recovery cost
+    /// maintained bottom-up — one [`ERROR_COST_PER_RECOVERY`] per ERROR
+    /// region plus one per skipped byte, one [`ERROR_COST_PER_MISSING`]
+    /// per missing token, summed over the children. Content-derived
+    /// (equal subtrees carry equal costs), so equality and interning
+    /// ignore it — any occurrence answers for the content.
+    pub error_cost: u32,
+    /// The §7.6 edit bookkeeping: whether any leaf in this subtree came
+    /// from the change marks the builder ran with
+    /// ([`TreeBuilder::with_changed_ranges`]) — maintained bottom-up (a
+    /// node's bit is the OR over its leaves). NOT part of the content
+    /// identity — equality and interning ignore it, exactly like
+    /// [`Self::parse_state`]: an interned instance's canonical bit may
+    /// be `true` from an edited occurrence, which only ever makes a
+    /// consumer *more* conservative (a lost pruning degrades to a full
+    /// comparison, never to a wrong answer). Trees built without marks
+    /// carry `false` everywhere.
+    pub has_changes: bool,
 }
 
 impl PartialEq for GreenNode {
-    /// Content equality: `parse_state` is reuse metadata, not content —
-    /// equal-content subtrees stay equal whatever their states (the
-    /// interning contract, ADR-004; the state rides the canonical
-    /// instance).
+    /// Content equality: `parse_state` is reuse metadata, `has_changes`
+    /// edit metadata, and `error_cost` is content-derived (equal
+    /// children already imply equal cost) — none of the three
+    /// participates. Equal-content subtrees stay equal whatever their
+    /// metadata (the interning contract, ADR-004; the metadata rides
+    /// the canonical instance).
     fn eq(&self, other: &Self) -> bool {
         self.kind == other.kind
             && self.text_len == other.text_len
@@ -493,6 +523,8 @@ struct OpenNode {
     /// The parse state stamped on this frame (the §7.4/ADR-005 contract,
     /// via [`Sink::enter_state`]); [`PARSE_STATE_NONE`] while unstamped.
     parse_state: u32,
+    /// The frame's change flag: OR of the changed leaves pushed into it.
+    has_changes: bool,
 }
 
 /// The tree-building sink: consumes packed steps + trivia records and
@@ -515,6 +547,10 @@ pub struct TreeBuilder<'s> {
     cache: Arc<NodeCache>,
     /// The source (token content keys and EOF synthesis).
     source: &'s crate::input::Source<'s>,
+    /// The §7.6 change marks: byte ranges (new-source coordinates for a
+    /// post-edit build) whose leaves the builder flags changed; the
+    /// bits propagate bottom-up onto every ancestor.
+    changed_ranges: Vec<std::ops::Range<u32>>,
 }
 
 impl<'s> TreeBuilder<'s> {
@@ -531,7 +567,27 @@ impl<'s> TreeBuilder<'s> {
             trivia_idx: 0,
             cache,
             source,
+            changed_ranges: Vec::new(),
         }
+    }
+
+    /// Run the builder with §7.6 change marks: every leaf (token or
+    /// trivia) whose byte range intersects one of `marks` is flagged
+    /// changed, and the flag propagates bottom-up onto every ancestor
+    /// ([`GreenNode::has_changes`]). Call before driving the stream.
+    /// For an incremental rebuild, pass the edit's byte ranges in this
+    /// build's own source coordinates — the old tree takes the edit's
+    /// original range, the new tree takes the engine's changed ranges.
+    pub fn with_changed_ranges(&mut self, marks: &[std::ops::Range<u32>]) {
+        self.changed_ranges = marks.to_vec();
+    }
+
+    /// Whether `range` intersects any change mark (`marks` taken as a
+    /// slice so callers can hoist it out of a frame borrow).
+    fn is_changed_in(marks: &[std::ops::Range<u32>], range: &std::ops::Range<u32>) -> bool {
+        marks
+            .iter()
+            .any(|mark| range.start < mark.end && mark.start < range.end)
     }
 
     /// Attach trivia records (call once, before driving the stream).
@@ -558,6 +614,7 @@ impl<'s> TreeBuilder<'s> {
             }
             let range = record.range.clone();
             let kind = record.kind;
+            frame.has_changes |= Self::is_changed_in(&self.changed_ranges, &range);
             frame.children.push(GreenChild::Token {
                 kind,
                 text_len: range.end.saturating_sub(range.start),
@@ -584,13 +641,44 @@ impl<'s> TreeBuilder<'s> {
             wide,
             mut has_error,
             parse_state,
+            mut has_changes,
         } = frame;
-        // Single pass: text length and error flag in one scan (exit is
-        // the hottest sink path — every node pays it once).
+        // Single pass: text length, error flag, §7.6 bookkeeping (the
+        // error cost sums bottom-up; the change bit ORs the leaves and
+        // child nodes) in one scan (exit is the hottest sink path —
+        // every node pays it once).
         let mut text_len = 0u32;
+        let mut error_cost = 0u32;
         for child in &children {
             text_len = text_len.saturating_add(child.text_len());
             has_error |= child.has_error();
+            match child {
+                GreenChild::Node(node) => {
+                    error_cost = error_cost.saturating_add(node.error_cost);
+                    has_changes |= node.has_changes;
+                }
+                GreenChild::Token {
+                    kind,
+                    text_len: len,
+                } => match *kind {
+                    crate::ERROR_KIND => {
+                        error_cost = error_cost
+                            .saturating_add(ERROR_COST_PER_RECOVERY)
+                            .saturating_add(*len);
+                        has_changes = true;
+                    }
+                    crate::MISSING_KIND => {
+                        error_cost = error_cost.saturating_add(ERROR_COST_PER_MISSING);
+                        has_changes = true;
+                    }
+                    _ => {}
+                },
+            }
+        }
+        // An ERROR region's own recovery cost (its children already
+        // carry their skipped-byte costs).
+        if kind == crate::ERROR_KIND {
+            error_cost = error_cost.saturating_add(ERROR_COST_PER_RECOVERY);
         }
         let fresh = Arc::new(GreenNode {
             kind,
@@ -598,6 +686,8 @@ impl<'s> TreeBuilder<'s> {
             has_error,
             children,
             parse_state,
+            error_cost,
+            has_changes,
         });
         if wide || fresh.children.len() > INTERN_MAX_CHILDREN {
             return fresh; // cutoff: neither hit nor miss
@@ -668,6 +758,7 @@ impl Sink for TreeBuilder<'_> {
             wide: false,
             has_error: false,
             parse_state: PARSE_STATE_NONE,
+            has_changes: false,
         });
     }
 
@@ -709,6 +800,9 @@ impl Sink for TreeBuilder<'_> {
         // scan touches `self.trivia`/`self.trivia_idx` — no `mem::take`
         // dance (the out-and-back Vec move per token showed up in phase
         // attribution).
+        // The change marks hoisted out of the frame borrow (one edit is
+        // a handful of ranges; the clone is noise).
+        let marks = self.changed_ranges.clone();
         let Some(frame) = self.stack.last_mut() else {
             return; // token outside any node: drive_sink contract violation
         };
@@ -721,6 +815,7 @@ impl Sink for TreeBuilder<'_> {
             let record = &self.trivia[idx];
             let tr = record.range.clone();
             let tk = record.kind;
+            frame.has_changes |= Self::is_changed_in(&marks, &tr);
             frame.children.push(GreenChild::Token {
                 kind: tk,
                 text_len: tr.end.saturating_sub(tr.start),
@@ -735,6 +830,7 @@ impl Sink for TreeBuilder<'_> {
             idx += 1;
         }
         self.trivia_idx = idx;
+        frame.has_changes |= Self::is_changed_in(&marks, &range);
         if kind == crate::ERROR_KIND {
             frame.has_error = true;
         }
@@ -937,5 +1033,90 @@ mod tree_tests {
             "occurrences 2+3 share the canonical Arc"
         );
         assert_eq!(tree.render(&src), "ababab");
+    }
+
+    #[test]
+    fn error_cost_sums_bottom_up() {
+        // Roadmap §7.6: "Error/recovery bookkeeping per node:
+        // `error_cost: u32` and `has_changes` bit maintained bottom-up —
+        // exactly the fields tree-sitter's changed-range diff and reuse
+        // checks consume." An ERROR token contributes the recovery cost
+        // plus one per skipped byte; the parent sums its children.
+        let output = pack(&[
+            Step::Enter { kind: 10 },
+            Step::Token { kind: 1, n_raw: 1 },
+            Step::Error { diag: 0 },
+            Step::Token {
+                kind: crate::ERROR_KIND,
+                n_raw: 1,
+            },
+            Step::Exit,
+        ]);
+        let ranges = [0_u32..1, 1..3];
+        let src = Source::from_str_unchecked("abc");
+        let cache = Arc::new(NodeCache::new());
+        let mut builder = TreeBuilder::with_source(cache, &src);
+        drive_sink(&output, &ranges, &mut builder).expect("drives");
+        let tree = builder.finish().expect("single root");
+        // The clean token costs 0; the ERROR token 500 + 2 skipped bytes;
+        // the parent (the root node, kind 10) sums to 502.
+        assert_eq!(tree.error_cost, crate::tree::ERROR_COST_PER_RECOVERY + 2);
+        assert!(tree.has_error);
+    }
+
+    #[test]
+    fn missing_token_carries_the_missing_cost() {
+        let output = pack(&[
+            Step::Enter { kind: 10 },
+            Step::Token {
+                kind: crate::MISSING_KIND,
+                n_raw: 1,
+            },
+            Step::Exit,
+        ]);
+        let ranges = [0_u32..0, 0..0];
+        let src = Source::from_str_unchecked("");
+        let cache = Arc::new(NodeCache::new());
+        let mut builder = TreeBuilder::with_source(cache, &src);
+        drive_sink(&output, &ranges, &mut builder).expect("drives");
+        let tree = builder.finish().expect("single root");
+        assert_eq!(tree.error_cost, crate::tree::ERROR_COST_PER_MISSING);
+    }
+
+    #[test]
+    fn changed_ranges_mark_leaves_bottom_up() {
+        // The builder's change marks: a leaf whose byte range intersects
+        // a changed range is changed; every ancestor's bit is the OR of
+        // its descendants (the §7.6 bottom-up maintenance).
+        let output = pack(&[
+            Step::Enter { kind: 10 },
+            Step::Token { kind: 1, n_raw: 1 },
+            Step::Enter { kind: 11 },
+            Step::Token { kind: 2, n_raw: 2 },
+            Step::Exit,
+            Step::Exit,
+        ]);
+        let ranges = [0_u32..2, 3..5];
+        let src = Source::from_str_unchecked("abcde");
+        let cache = Arc::new(NodeCache::new());
+        let mut builder = TreeBuilder::with_source(cache, &src);
+        builder.with_changed_ranges(&[3..5, 100..200]);
+        drive_sink(&output, &ranges, &mut builder).expect("drives");
+        let tree = builder.finish().expect("single root");
+        assert!(tree.has_changes, "the root sums the changed leaf");
+        // The first child is a clean token leaf (its status is its
+        // parent's OR); the inner NODE wrapping the changed leaf 3..5
+        // carries the bit itself.
+        assert!(matches!(tree.children[0], GreenChild::Token { .. }));
+        let GreenChild::Node(inner) = &tree.children[1] else {
+            panic!("second child is the inner node");
+        };
+        assert!(inner.has_changes, "the node wrapping the changed leaf");
+        // A build without marks leaves every bit false.
+        let cache = Arc::new(NodeCache::new());
+        let mut clean_builder = TreeBuilder::with_source(cache, &src);
+        drive_sink(&output, &ranges, &mut clean_builder).expect("drives");
+        let clean = clean_builder.finish().expect("single root");
+        assert!(!clean.has_changes, "no marks, no change bits");
     }
 }
