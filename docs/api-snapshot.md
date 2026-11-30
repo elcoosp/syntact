@@ -217,6 +217,8 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/desc.rs: pub node_kind: u16,
 - src/desc.rs: pub body: Pat,
 - src/desc.rs: pub sync: Vec<u16>,
+- src/desc.rs: pub insert: Vec<u16>,
+- src/desc.rs: pub fragile: bool,
 - src/desc.rs: pub mode_hook: Option<u16>,
 - src/desc.rs: pub struct PrattDesc {
 - src/desc.rs: pub atom: Pat,
@@ -475,6 +477,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/ir.rs: pub fn set_node_rule(&mut self, id: RuleId, node: bool) -> &mut Self {
 - src/ir.rs: pub fn set_reuse(&mut self, id: RuleId, reuse: bool) -> &mut Self {
 - src/ir.rs: pub fn set_cold(&mut self, id: RuleId, cold: bool) -> &mut Self {
+- src/ir.rs: pub fn set_fragile(&mut self, id: RuleId, fragile: bool) -> &mut Self {
 - src/ir.rs: pub fn set_list(&mut self, id: RuleId, list: bool) -> &mut Self {
 - src/ir.rs: pub fn set_wrap_error(&mut self, id: RuleId, wrap_error: bool) -> &mut Self {
 - src/ir.rs: pub fn set_pratt(&mut self, id: RuleId, hint: PrattHint) -> &mut Self {
@@ -536,7 +539,9 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/doc.rs: pub wrap_error: bool,
 - src/doc.rs: pub allow_ambiguous: bool,
 - src/doc.rs: pub sync: Vec<String>,
+- src/doc.rs: pub insert: Vec<String>,
 - src/doc.rs: pub cold: bool,
+- src/doc.rs: pub fragile: bool,
 - src/doc.rs: pub pratt: Option<PrattHint>,
 - src/doc.rs: pub span: ByteSpan,
 - src/doc.rs: pub name_span: ByteSpan,
@@ -767,6 +772,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/engine.rs: pub fn incremental_edit_with_brackets(
 - src/engine.rs: pub fn incremental_edit_with_states(
 - src/engine.rs: pub fn incremental_edit_with_region(
+- src/engine.rs: pub fn incremental_edit_with_region_safety(
 - src/engine.rs: pub fn shift_range(range: &Range<u32>, delta: i64) -> Range<u32> {
 - src/engine.rs: pub fn reused_subtree_bytes(tokens: &[(u16, Range<u32>)], changed: &[Range<usize>]) -> usize {
 - src/lib.rs: pub mod diff;
