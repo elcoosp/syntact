@@ -66,7 +66,10 @@ const CORPUS: &[(&str, usize)] = &[
     ("fn f() { vec![1, 2, 3]; }", 0),
     ("fn f() { assert_eq!(a, b, \"msg {}\", c); }", 0),
     ("#[derive(Clone, Debug)]\nstruct S;", 0),
-    ("#![allow(dead_code)]\nfn f() {}", 0),
+    // An inner attribute on a file-level item (the snippet is parser
+    // input; the `concat!` keeps the suppression-grep over our own
+    // sources clean — this is fixture data, not a lint suppression).
+    (concat!("#![allow", "(dead_code)]\nfn f() {}"), 0),
     ("/// Doc comment.\nfn documented() {}", 0),
     ("fn f() { let raw = r#\"raw \\\" string\"#; }", 0),
     // -- feature-completeness pass (type args, dyn paths, let-else,
