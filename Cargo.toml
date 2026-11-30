@@ -79,6 +79,12 @@ type_complexity = "allow"
 # The descent engine threads the sync set through recursion — the sync
 # parameter drives recovery depth, which the lint cannot see.
 only_used_in_recursion = "allow"
+# The reuse engine's region seam threads the region-edit tuple (source,
+# stream, switch keys, brackets, edit) plus the §7.7 predicate bit —
+# the gate mirrors `incremental_edit_with_region`'s 7-arg shape plus
+# one predicate, and splitting the tuple would scatter one safety
+# contract across artificial helpers.
+too_many_arguments = "allow"
 # The generated-json crate's DFA tables are machine-generated dense u32
 # sentinels (0xFFFF_FFFF = None); underscore separators would obscure the
 # row structure the codegen emits (issue 045, ADR-013).
