@@ -20,6 +20,7 @@ lr-shadow.workspace = true
 dhat.workspace = true
 generated-json.workspace = true
 gir-syntax.workspace = true
+harness.workspace = true
 incremental.workspace = true
 lexgen.workspace = true
 lsp.workspace = true
@@ -70,6 +71,10 @@ harness = false
 
 [[bench]]
 name = "pack_registry"
+harness = false
+
+[[bench]]
+name = "pack_metrics"
 harness = false
 
 [[bench]]
