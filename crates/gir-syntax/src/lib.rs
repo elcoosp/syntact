@@ -31,7 +31,7 @@ pub use doc::{
     GirDoc, ItemSurf, LanguageMeta, Marker, RuleDecl, RuleKindSurf, SepCfg, SeqEl, TokenDecl,
     TokenKindSurf,
 };
-pub use error::{ByteSpan, SurfaceError};
+pub use error::{ByteSpan, SurfaceError, SurfaceWarning};
 pub use loader::{RESERVED_MARKERS, load};
-pub use lower::{assoc_word, load_grammar};
+pub use lower::{assoc_word, load_grammar, load_grammar_with_warnings};
 pub use render::render;
