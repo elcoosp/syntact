@@ -124,6 +124,12 @@ fn main() {
   strict context-hash discipline (§2.8) — while equal keys reuse the stream like the plain edit.
 - **Queries over the same stream.** A tree-sitter-shaped query compiler and streaming matcher bind captures
   against any pack: `(pair (string) @key (number) @val)` compiles once and matches a packed event stream.
+- **A typed seam for every pack.** The §8 `Language` trait is the pack-facing public API: identity
+  (`NAME`), the runtime compatibility tag (`AbiTag` — §9.5's "semver + `AbiTag` (compile-time check)"
+  contract, enforced by a pack-side `const` pin, so a pack built against a foreign runtime ABI refuses to
+  compile), and the parse behind the structural `fn(&str) -> Result<Arc<GreenNode>, String>` entry. The
+  canonical registry builds its roster through `PackEntry::for_language`, and emitted crates carry the same
+  impl with `GRAMMAR_NAME`/`GRAMMAR_VERSION`/`RUNTIME_ABI` tags (§4.3's `lib.rs` row).
 - **Two language servers, one binary.** `syntact lsp` serves `.gir` grammar authoring (completion, hover,
   rename with stable IDs, conflict squiggles); `syntact pack-lsp` serves diagnostics, document symbols,
   folding ranges, semantic tokens, document highlights, and selection
