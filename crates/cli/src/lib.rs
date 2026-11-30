@@ -60,6 +60,7 @@ use runtime_core::input::Source;
 pub mod bench;
 pub mod fuzz;
 pub mod import;
+pub mod metrics;
 pub mod pgo;
 pub mod playground;
 pub mod testall;
@@ -117,6 +118,14 @@ pub enum Command {
         /// The pack to run (default `json`).
         #[arg(short = 'p', long = "pack", value_name = "PACK")]
         pack: Option<String>,
+    },
+    /// The §11.3 per-pack conformance snapshot: every registered pack's
+    /// embedded corpus through the four conformance gates — the table
+    /// `docs/metrics/pack-metrics.md` is gated on.
+    Metrics {
+        /// Emit machine-readable JSON instead of the markdown table.
+        #[arg(long)]
+        json: bool,
     },
     /// List the registered packs: name, language id, extensions.
     Packs,
@@ -290,6 +299,7 @@ where
         Command::Build { grammar, out } => cmd_build(&grammar, out.as_deref()),
         Command::Conflicts { grammar } => cmd_conflicts(&grammar),
         Command::Conformance { files, pack } => cmd_conformance(&files, pack.as_deref()),
+        Command::Metrics { json } => cmd_metrics(json),
         Command::Packs => cmd_packs(),
         Command::Trace { pack, file, json } => cmd_trace(&pack, &file, json),
         Command::Lsp { max_message } => cmd_lsp(max_message),
@@ -945,6 +955,47 @@ fn cmd_conformance(files: &[String], pack: Option<&str>) -> i32 {
         }
     }
     if failures == 0 { OK } else { FAIL }
+}
+
+/// The §11.3 coverage snapshot: every registered pack's embedded corpus
+/// through the four conformance gates. Text mode prints the same
+/// markdown table `docs/metrics/pack-metrics.md` is gated
+/// byte-for-byte on; `--json` emits the machine-readable snapshot. Exit
+/// FAIL when any pack misses a gate or cannot publish — the command is
+/// the drift alarm the snapshot file backs.
+fn cmd_metrics(json: bool) -> i32 {
+    let covers = match metrics::run() {
+        Ok(covers) => covers,
+        Err(error) => {
+            eprintln!("metrics: {error}");
+            return FAIL;
+        }
+    };
+    if json {
+        print!("{}", metrics::render_json(&covers));
+        if covers.iter().all(|cover| cover.all_green) {
+            OK
+        } else {
+            FAIL
+        }
+    } else {
+        print!("{}", harness::coverage::render_snapshot(&covers));
+        for cover in covers.iter().filter(|cover| !cover.all_green) {
+            for case in cover.cases.iter().filter(|case| !case.pass) {
+                let lossless_note: &str = if case.lossless { "" } else { ", NOT LOSSLESS" };
+                eprintln!(
+                    "{}: {} — {} recovered error(s), tolerated {}{lossless_note}",
+                    cover.name, case.name, case.errors, case.tolerated,
+                );
+            }
+        }
+        if covers.iter().all(|cover| cover.all_green) {
+            println!("all {} packs green", covers.len());
+            OK
+        } else {
+            FAIL
+        }
+    }
 }
 
 /// List the registered packs: one line per pack in registration order
