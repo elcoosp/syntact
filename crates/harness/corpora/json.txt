@@ -1,0 +1,46 @@
+# json conformance corpus (issue 017's embedded corpus — the coverage
+# snapshot's json rows drive this same fixture set through the
+# registry-parameterized gates)
+=== empty
+tolerated 0
+---
+=== scalars
+tolerated 0
+---
+[1, -2.5e3, true, false, null, "s"]
+=== object
+tolerated 0
+---
+{"a": 1, "b": [true, null], "c": {"d": []}}
+=== nested
+tolerated 0
+---
+  [ 1 , [ 2 , [ 3 ] ] ]
+=== unicode-string
+tolerated 0
+---
+"str with \u00e9 escape"
+=== scalar-document
+tolerated 0
+---
+1 2
+=== trailing-comma
+tolerated 0
+---
+{"a": 1,}
+=== missing-value
+tolerated 2
+---
+{"a": }
+=== unterminated-array
+tolerated 1
+---
+[1, 2
+=== bad-literal
+tolerated 1
+---
+tru
+=== garbage
+tolerated 1
+---
+@#$
