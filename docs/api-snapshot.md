@@ -94,6 +94,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod bench;
 - src/lib.rs: pub mod fuzz;
 - src/lib.rs: pub mod import;
+- src/lib.rs: pub mod metrics;
 - src/lib.rs: pub mod pgo;
 - src/lib.rs: pub mod playground;
 - src/lib.rs: pub mod testall;
@@ -105,6 +106,8 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const FAIL: i32 = 1;
 - src/lib.rs: pub const USAGE: i32 = 2;
 - src/lib.rs: pub fn run<I, T>(args: I) -> Result<i32, String>
+- src/metrics.rs: pub fn run() -> Result<Vec<harness::coverage::PackCoverage>, String> {
+- src/metrics.rs: pub fn render_json(covers: &[harness::coverage::PackCoverage]) -> String {
 - src/pgo.rs: pub struct PgoPlan {
 - src/pgo.rs: pub pack: String,
 - src/pgo.rs: pub target: String,
@@ -554,6 +557,23 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/corpus.rs: pub fn cases(&self) -> &[Case] {
 - src/corpus.rs: pub fn len(&self) -> usize {
 - src/corpus.rs: pub fn is_empty(&self) -> bool {
+- src/coverage.rs: pub type ParseFn = fn(&str) -> Result<Arc<GreenNode>, String>;
+- src/coverage.rs: pub type ParseEventsFn = fn(&str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize);
+- src/coverage.rs: pub struct PackCoverage {
+- src/coverage.rs: pub name: String,
+- src/coverage.rs: pub documents: usize,
+- src/coverage.rs: pub bytes: usize,
+- src/coverage.rs: pub recovery_cases: usize,
+- src/coverage.rs: pub tolerated_budget: usize,
+- src/coverage.rs: pub conformance_pct: f64,
+- src/coverage.rs: pub lossless_pct: f64,
+- src/coverage.rs: pub deterministic_pct: f64,
+- src/coverage.rs: pub budget_pass_pct: f64,
+- src/coverage.rs: pub all_green: bool,
+- src/coverage.rs: pub cases: Vec<Report>,
+- src/coverage.rs: pub fn run_pack(
+- src/coverage.rs: pub fn corpus_text(name: &str) -> Option<&'static str> {
+- src/coverage.rs: pub fn render_snapshot(covers: &[PackCoverage]) -> String {
 - src/differential.rs: pub type Shape = Vec<ShapeStep>;
 - src/differential.rs: pub enum ShapeStep {
 - src/differential.rs: pub fn token_shape(tree: &GreenNode, trivia_kind: u16) -> Vec<ShapeStep> {
@@ -573,10 +593,12 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/differential.rs: pub fn lex_json(source: &str) -> Vec<(u16, Range<u32>)> {
 - src/differential.rs: pub fn json_desc() -> Desc {
 - src/lib.rs: pub mod corpus;
+- src/lib.rs: pub mod coverage;
 - src/lib.rs: pub mod differential;
 - src/lib.rs: pub mod metrics;
 - src/lib.rs: pub mod runner;
 - src/lib.rs: pub use corpus::{Case, Corpus};
+- src/lib.rs: pub use coverage::{PackCoverage, ParseEventsFn, ParseFn, corpus_text, render_snapshot, run_pack};
 - src/lib.rs: pub use differential::{Differential, token_shape};
 - src/lib.rs: pub use metrics::MutationStats;
 - src/lib.rs: pub use runner::{Report, Summary, run_corpus};
@@ -1204,6 +1226,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub parse: ParseFn,
 - src/lib.rs: pub parse_events: ParseEventsFn,
 - src/lib.rs: pub error_message: ErrorMessageFn,
+- src/lib.rs: pub root_kind: u16,
 - src/lib.rs: pub struct PackRegistry {
 - src/lib.rs: pub fn new() -> Self {
 - src/lib.rs: pub fn register(&mut self, entry: PackEntry) {
