@@ -407,6 +407,8 @@ fn lib_rs(grammar_name: &str, grammar_version: &str, lowered: &Lowered) -> Strin
     s.push_str("//!   token stream (margin-window fast path).\n");
     s.push_str("//! - [`incremental_edit_with_brackets`] — plus the §7.7 balanced-block\n");
     s.push_str("//!   fast path over the grammar's [`BRACKET_PAIRS`] block families.\n");
+    s.push_str("//! - [`Grammar`] — the §8 `Language` identity: NAME/ABI tags and the\n");
+    s.push_str("//!   trait parse (the §9.5 compile-time ABI pin rides this crate).\n");
     s.push_str("\n#![forbid(unsafe_code)]\n");
     s.push_str("#![warn(missing_docs)]\n\n");
     s.push_str("pub mod kinds;\n");
@@ -437,6 +439,36 @@ fn lib_rs(grammar_name: &str, grammar_version: &str, lowered: &Lowered) -> Strin
     s.push_str("        _ => \"unknown diagnostic\",\n");
     s.push_str("    }\n");
     s.push_str("}\n\n");
+    s.push_str("/// The grammar identity (roadmap §4.3's generated-crate anatomy,\n");
+    s.push_str("/// `lib.rs` row: \"Language trait impl, version/ABI tags\").\n");
+    let _ = writeln!(s, "pub const GRAMMAR_NAME: &str = \"{grammar_name}\";");
+    let _ = writeln!(s, "/// The grammar version this crate was generated from.");
+    let _ = writeln!(
+        s,
+        "pub const GRAMMAR_VERSION: &str = \"{grammar_version}\";"
+    );
+    s.push_str("/// The runtime ABI this crate was generated against (the §9.5\n");
+    s.push_str("/// \"semver + `AbiTag`\" pairing, as a public constant a consumer can\n");
+    s.push_str("/// assert without parsing the banner).\n");
+    s.push_str("pub const RUNTIME_ABI: runtime_core::language::AbiTag = runtime_core::language::AbiTag::RUNTIME;\n\n");
+    s.push_str("/// The crate's `Language` identity (roadmap §8's \"traits\n");
+    s.push_str("/// (runtime-core)\" sketch): the trait face of this generated parser —\n");
+    s.push_str("/// the same lossless parse behind the typed seam.\n");
+    s.push_str("pub struct Grammar;\n\n");
+    s.push_str("impl runtime_core::language::Language for Grammar {\n");
+    s.push_str("    const NAME: &'static str = GRAMMAR_NAME;\n");
+    s.push_str("    const ABI: runtime_core::language::AbiTag = RUNTIME_ABI;\n");
+    s.push_str("    type Green = std::sync::Arc<runtime_core::tree::GreenNode>;\n\n");
+    s.push_str(
+        "    fn parse(source: &str) -> Result<Self::Green, runtime_core::query::ParseFailure> {\n",
+    );
+    s.push_str("        crate::parse(source).map_err(runtime_core::query::ParseFailure::from)\n");
+    s.push_str("    }\n");
+    s.push_str("}\n\n");
+    s.push_str("/// §9.5's compile-time check (\"pin `runtime-core` by semver +\n");
+    s.push_str("/// `AbiTag` (compile-time check)\"): the crate refuses to compile\n");
+    s.push_str("/// against a foreign runtime ABI.\n");
+    s.push_str("const _: () = <Grammar as runtime_core::language::Pinned>::PIN;\n\n");
     s.push_str("/// Parse source into the raw event stream: `(events, token_ranges,\n");
     s.push_str("/// error_count)` — the engine's `Run` fields consumers read.\n");
     s.push_str("///\n");
