@@ -6,13 +6,15 @@
 use std::ops::Range;
 
 use runtime_core::ERROR_KIND;
+use runtime_core::diagnostic::{ErrorSite, RepairProvenance, Severity, TokenSet};
 use runtime_core::events::Event;
 
 use crate::desc::{Desc, Pat};
 use crate::superinstr::SuperSet;
 
 /// The index into the diagnostic side table meaning "syntax error" (the
-/// only message the v0 engine emits).
+/// only message the v0 engine emits; the §7.5 expected-set enrichment
+/// rides [`Run::error_sites`]).
 pub const DIAG_SYNTAX: u32 = 0;
 
 /// One mode-hook crossing recorded from the pinned rule hooks.
@@ -39,6 +41,12 @@ pub struct Run {
     pub trivia: Vec<(Range<u32>, bool)>,
     /// Number of syntax errors (each has an `Event::Error`).
     pub errors: usize,
+    /// The §7.5 expected-set side table: one entry per emitted
+    /// `Event::Error`, in order — the mismatch-point expectation
+    /// (severity, repair provenance, expected kinds, end-of-input
+    /// flag). The run's events stay unchanged; this is the carrier the
+    /// host renders "expected one of …" from.
+    pub error_sites: Vec<ErrorSite>,
     /// Mode-hook crossings in encounter order.
     pub modes: Vec<ModeCrossing>,
 }
@@ -54,6 +62,11 @@ struct Engine<'d, 'f, 's> {
     /// End of the last emitted span (trivia fills the gaps).
     last_end: u32,
     run: Run,
+    /// The mismatch-point expectation (§7.5): overwritten at every
+    /// `Tok`/`Peek`/`PeekSet`/`Alt`-exhaustion failure, read by the
+    /// recovery layer when it emits an error site. The deepest failure
+    /// before a recovery is the informative one.
+    expected_here: TokenSet,
     /// The mined superinstruction table (`None` = the generic interpreter,
     /// zero fast-path overhead).
     supers: Option<&'s SuperSet>,
@@ -89,6 +102,7 @@ pub fn parse_events_with(
         pos: 0,
         last_end: 0,
         run: Run::default(),
+        expected_here: TokenSet::EMPTY,
         supers,
     };
     let _ = engine.pat(&desc.start, &[]);
@@ -157,9 +171,14 @@ impl Engine<'_, '_, '_> {
                 return false; // unreachable: a hot run is all-`Tok` by construction
             };
             let Some((kind, range)) = self.feed.get(self.pos) else {
+                // Same expectation the generic `Tok` dispatch records at
+                // EOF, so the fused run's error sites equal the generic
+                // run's.
+                self.expected_here = TokenSet::single(*expected);
                 return false;
             };
             if kind != expected {
+                self.expected_here = TokenSet::single(*expected);
                 return false;
             }
             self.fill_trivia();
@@ -177,9 +196,20 @@ impl Engine<'_, '_, '_> {
     /// Recovery (issue 023 v0; calibrated in issue 026): emit an error +
     /// ERROR node wrapping the offending token — skipped when the token
     /// is in `sync` (an enclosing closer) or at EOF. Consuming the token
-    /// (when allowed) keeps every error making forward progress.
+    /// (when allowed) keeps every error making forward progress. The
+    /// §7.5 site rides along: severity, the sync-fallback provenance,
+    /// and the mismatch-point expectation captured before anything is
+    /// consumed.
     fn recover(&mut self, sync: &[u16], depth_budget: &mut u32) {
+        let at_eof = self.feed.get(self.pos).is_none();
+        let expected = self.expected_here;
         self.run.errors += 1;
+        self.run.error_sites.push(ErrorSite {
+            severity: Severity::Error,
+            provenance: RepairProvenance::SyncResync,
+            expected,
+            at_eof,
+        });
         self.run.events.push(Event::Error { diag: DIAG_SYNTAX });
         self.run.events.push(Event::Start {
             kind: ERROR_KIND,
@@ -204,12 +234,22 @@ impl Engine<'_, '_, '_> {
     /// error + ERROR node around the offending token and consume it.
     /// Silent no-op at EOF — there is nothing left to recover, and the
     /// enclosing `Rep` breaks on the zero-progress iteration instead of
-    /// manufacturing an empty error.
+    /// manufacturing an empty error. The §7.5 site records the
+    /// step-skip provenance and whatever expectation was live when the
+    /// alternatives ran out.
     fn recover_step(&mut self) {
         if self.feed.get(self.pos).is_none() {
             return;
         }
+        let at_eof = self.feed.get(self.pos + 1).is_none();
+        let expected = self.expected_here;
         self.run.errors += 1;
+        self.run.error_sites.push(ErrorSite {
+            severity: Severity::Error,
+            provenance: RepairProvenance::RecoverStep,
+            expected,
+            at_eof,
+        });
         self.run.events.push(Event::Error { diag: DIAG_SYNTAX });
         self.run.events.push(Event::Start {
             kind: ERROR_KIND,
@@ -233,6 +273,8 @@ impl Engine<'_, '_, '_> {
                 if self.feed.get(self.pos).is_some_and(|(k, _)| k == kind) {
                     self.bump()
                 } else {
+                    // §7.5: the mismatch-point expectation.
+                    self.expected_here = TokenSet::single(*kind);
                     false
                 }
             }
@@ -255,13 +297,18 @@ impl Engine<'_, '_, '_> {
                 all_matched
             }
             Pat::Alt(alternatives) => {
+                // The Alt-level expectation is the union of the failed
+                // attempts' deepest expectations — "one of these".
+                let mut union = TokenSet::EMPTY;
                 for alternative in alternatives {
                     let mark = self.mark();
                     if self.pat(alternative, sync) {
                         return true;
                     }
+                    union.union(&self.expected_here);
                     self.reset(mark);
                 }
+                self.expected_here = union;
                 false
             }
             Pat::Opt(inner) => {
@@ -306,6 +353,7 @@ impl Engine<'_, '_, '_> {
                 if self.feed.get(self.pos).is_some_and(|(k, _)| k == tok) {
                     self.pat(pat, sync)
                 } else {
+                    self.expected_here = TokenSet::single(*tok);
                     false
                 }
             }
@@ -317,6 +365,11 @@ impl Engine<'_, '_, '_> {
                 {
                     self.pat(pat, sync)
                 } else {
+                    let mut set = TokenSet::EMPTY;
+                    for tok in toks {
+                        set.insert(*tok);
+                    }
+                    self.expected_here = set;
                     false
                 }
             }
