@@ -518,6 +518,12 @@ fn rule_decl(name: String, kind: RuleKindSurf, node: bool, pratt: Option<PrattHi
         reuse: false,
         wrap_error: false,
         allow_ambiguous: false,
+        // The importer declares no sync sets — converted grammars ride
+        // the FOLLOW-derived inference (§5.4 row 2's default column).
+        sync: Vec::new(),
+        // No cold annotations on converted grammars (§5.4 row 5's
+        // default: inference decides).
+        cold: false,
         pratt,
         span: ByteSpan::empty(0),
         name_span: ByteSpan::empty(0),
