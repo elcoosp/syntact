@@ -1,0 +1,27 @@
+# csv conformance corpus (the §11.3 coverage snapshot's csv rows)
+=== rows
+tolerated 0
+---
+name,age
+alice,42
+bob,39
+=== quoted
+tolerated 0
+---
+"a,b",c
+"multi
+line",2
+=== empty-fields
+tolerated 0
+---
+a,,b
+,
+=== escaped-quotes
+tolerated 0
+---
+"a,""b"",c",d
+=== unterminated-quote
+tolerated 1
+---
+x,"a
+b
