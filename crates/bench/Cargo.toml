@@ -134,6 +134,14 @@ name = "code_regions"
 harness = false
 
 [[bench]]
+name = "declared_sync"
+harness = false
+
+[[bench]]
+name = "cold_rules"
+harness = false
+
+[[bench]]
 name = "region_reuse"
 harness = false
 
