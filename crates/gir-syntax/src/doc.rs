@@ -21,6 +21,13 @@ pub struct LanguageMeta {
     /// Empty = the §5.4 default-inference column: a single dialect,
     /// every rule applies.
     pub dialects: Vec<String>,
+    /// The package's inclusive IR schema lower bound (`ir-min=`, roadmap
+    /// §5.1 principle 5). `None` = no constraint — old documents load
+    /// unchanged against any schema (forward-compat).
+    pub ir_min: Option<u32>,
+    /// The package's inclusive IR schema upper bound (`ir-max=`, §5.1
+    /// principle 5). `None` = unbounded above.
+    pub ir_max: Option<u32>,
     /// The `language` node span.
     pub span: ByteSpan,
 }
