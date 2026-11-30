@@ -45,6 +45,16 @@ fn render_language(doc: &GirDoc, out: &mut String) {
         out.push_str(" dialects=");
         out.push_str(&quote(&doc.language.dialects.join(",")));
     }
+    // The declared IR schema range (roadmap §5.1 principle 5) — both
+    // bounds render back, absent stays absent (the round-trip contract).
+    if let Some(min) = doc.language.ir_min {
+        out.push_str(" ir-min=");
+        out.push_str(&quote(&min.to_string()));
+    }
+    if let Some(max) = doc.language.ir_max {
+        out.push_str(" ir-max=");
+        out.push_str(&quote(&max.to_string()));
+    }
     out.push('\n');
 }
 
