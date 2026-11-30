@@ -5,9 +5,9 @@
 
 use std::ops::Range;
 
-use runtime_core::ERROR_KIND;
 use runtime_core::diagnostic::{ErrorSite, RepairProvenance, Severity, TokenSet};
 use runtime_core::events::Event;
+use runtime_core::{ERROR_KIND, MISSING_KIND};
 
 use crate::desc::{Desc, Pat};
 use crate::superinstr::SuperSet;
@@ -193,13 +193,16 @@ impl Engine<'_, '_, '_> {
         true
     }
 
-    /// Recovery (issue 023 v0; calibrated in issue 026): emit an error +
-    /// ERROR node wrapping the offending token — skipped when the token
-    /// is in `sync` (an enclosing closer) or at EOF. Consuming the token
-    /// (when allowed) keeps every error making forward progress. The
-    /// §7.5 site rides along: severity, the sync-fallback provenance,
-    /// and the mismatch-point expectation captured before anything is
-    /// consumed.
+    /// Recovery (issue 023 v0; calibrated in issue 026): emit an error,
+    /// then either an ERROR node wrapping the offending token (junk the
+    /// sync set does not protect — consuming it keeps every error making
+    /// forward progress) or, for a missing mandatory item (EOF, or an
+    /// enclosing closer the sync set protects), the §7.5 marker: the
+    /// item becomes a zero-width [`MISSING_KIND`] token with an empty
+    /// span at `prev_token_end` — biome/ruff's missing-marker
+    /// convention, no empty ERROR region. The §7.5 site rides along in
+    /// both arms: severity, the provenance, and the mismatch-point
+    /// expectation captured before anything is consumed.
     fn recover(&mut self, sync: &[u16], depth_budget: &mut u32) {
         let at_eof = self.feed.get(self.pos).is_none();
         let expected = self.expected_here;
@@ -211,22 +214,34 @@ impl Engine<'_, '_, '_> {
             at_eof,
         });
         self.run.events.push(Event::Error { diag: DIAG_SYNTAX });
-        self.run.events.push(Event::Start {
-            kind: ERROR_KIND,
-            forward_parent: None,
-        });
         let offending = self.feed.get(self.pos).map(|(kind, _)| *kind);
         match offending {
             Some(kind) if !sync.contains(&kind) => {
                 // Consume: progress guarantee for iteration contexts.
+                self.run.events.push(Event::Start {
+                    kind: ERROR_KIND,
+                    forward_parent: None,
+                });
                 self.bump();
+                self.run.events.push(Event::Finish);
             }
             _ => {
-                // EOF or sync-protected: the error node stays empty; the
-                // enclosing Rep breaks on the zero-progress iteration.
+                // EOF or sync-protected: the missing mandatory item
+                // becomes a missing marker with an empty span at
+                // `prev_token_end` ([`Engine::last_end`]). The marker is
+                // zero-width, so it owns no trivia — the gap to the
+                // protected closer (or to EOF) stays open for the next
+                // real `bump`'s [`Engine::fill_trivia`] — and the
+                // enclosing `Rep` still breaks on the zero-progress
+                // iteration.
+                let at = self.last_end;
+                self.run.events.push(Event::Token {
+                    kind: MISSING_KIND,
+                    n_raw: 1,
+                });
+                self.run.tokens.push((MISSING_KIND, at..at));
             }
         }
-        self.run.events.push(Event::Finish);
         *depth_budget = depth_budget.saturating_sub(1);
     }
 
