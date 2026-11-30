@@ -44,7 +44,8 @@
 //!   the table-driven LR(1) driver over the corpus; the backends must
 //!   agree on every document (`--json` for machine-readable output).
 //! - `playground [--host H] [--port P] [--max-request N]` — the local
-//!   playground web UI (roadmap §9.1 row 10, issue 038): serve the
+//!   playground web UI (roadmap §9.1 row 10, §9.3, issue 038): serve
+//!   the playground (`GET /` renders the self-contained page) and the
 //!   registry-backed parse service (`GET /packs`, `POST /parse`) on a
 //!   bound listener until stopped; the CLI consumer of the
 //!   playground-server crate.
@@ -259,10 +260,10 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Serve the local playground parse service (roadmap §9.1 row 10,
-    /// issue 038): bind `--host`:`--port`, print the ready banner, and
-    /// serve `GET /packs` + `POST /parse` through the shared pack
-    /// registry until stopped — the CLI consumer of the
+    /// Serve the local playground (roadmap §9.1 row 10, §9.3, issue
+    /// 038): bind `--host`:`--port`, print the ready banner, and serve
+    /// `GET /` (the page), `GET /packs`, and `POST /parse` through the
+    /// shared pack registry until stopped — the CLI consumer of the
     /// playground-server crate.
     Playground {
         /// Bind address (loopback — a local web UI, not a daemon).
@@ -1157,9 +1158,19 @@ fn cmd_import(file: &str, out: Option<&str>, json: bool) -> i32 {
     OK
 }
 
-/// Load a grammar from the KDL surface (issue 004 loader).
+/// Load a grammar from the KDL surface (issue 004 loader), printing the
+/// load's non-fatal findings to stderr — roadmap §5.1 principle 5's
+/// *"unknown sections are warnings"* forward-compat contract. Every
+/// grammar-consuming command (`check`, `build`, `conflicts`) surfaces
+/// the same record: the compiler never silently skips a section it does
+/// not model, and the verdict/exit code is unchanged.
 fn load_grammar(text: &str) -> Result<Grammar, String> {
-    gir_syntax::load_grammar(text).map_err(|error| format!("grammar: {error}"))
+    let (grammar, warnings) = gir_syntax::load_grammar_with_warnings(text)
+        .map_err(|error| format!("grammar: {error}"))?;
+    for warning in &warnings {
+        eprintln!("warning: {warning}");
+    }
+    Ok(grammar)
 }
 
 #[cfg(test)]
