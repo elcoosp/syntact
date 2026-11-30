@@ -221,5 +221,13 @@ harness = false
 name = "determinism_score"
 harness = false
 
+[[bench]]
+name = "section_warning"
+harness = false
+
+[[bench]]
+name = "playground_ui"
+harness = false
+
 [lints]
 workspace = true
