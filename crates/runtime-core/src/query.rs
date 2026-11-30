@@ -78,6 +78,12 @@ impl fmt::Display for ParseFailure {
 
 impl std::error::Error for ParseFailure {}
 
+impl From<String> for ParseFailure {
+    fn from(message: String) -> Self {
+        Self { message }
+    }
+}
+
 /// A file input of the downstream layer: the durability-tiered source
 /// text one pack entry parses.
 ///
