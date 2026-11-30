@@ -572,6 +572,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/doc.rs: pub language: LanguageMeta,
 - src/doc.rs: pub tokens: Vec<TokenDecl>,
 - src/doc.rs: pub rules: Vec<RuleDecl>,
+- src/doc.rs: pub warnings: Vec<crate::SurfaceWarning>,
 - src/error.rs: pub struct ByteSpan {
 - src/error.rs: pub start: usize,
 - src/error.rs: pub end: usize,
@@ -579,19 +580,21 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/error.rs: pub const fn empty(offset: usize) -> Self {
 - src/error.rs: pub fn slice<'a>(&self, source: &'a str) -> &'a str {
 - src/error.rs: pub enum SurfaceError {
+- src/error.rs: pub enum SurfaceWarning {
 - src/lib.rs: pub mod doc;
 - src/lib.rs: pub mod error;
 - src/lib.rs: pub mod loader;
 - src/lib.rs: pub mod lower;
 - src/lib.rs: pub mod render;
 - src/lib.rs: pub use doc::{
-- src/lib.rs: pub use error::{ByteSpan, SurfaceError};
+- src/lib.rs: pub use error::{ByteSpan, SurfaceError, SurfaceWarning};
 - src/lib.rs: pub use loader::{RESERVED_MARKERS, load};
-- src/lib.rs: pub use lower::{assoc_word, load_grammar};
+- src/lib.rs: pub use lower::{assoc_word, load_grammar, load_grammar_with_warnings};
 - src/lib.rs: pub use render::render;
 - src/loader.rs: pub const RESERVED_MARKERS: [&str; 5] = ["opt", "rep", "rep1", "and", "not"];
 - src/loader.rs: pub fn load(text: &str) -> Result<GirDoc, SurfaceError> {
 - src/lower.rs: pub fn to_grammar(&self) -> Result<Grammar, SurfaceError> {
+- src/lower.rs: pub fn load_grammar_with_warnings(
 - src/lower.rs: pub fn load_grammar(text: &str) -> Result<Grammar, SurfaceError> {
 - src/lower.rs: pub fn assoc_word(assoc: Associativity) -> &'static str {
 - src/render.rs: pub fn render(doc: &GirDoc) -> String {
@@ -1334,9 +1337,12 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/http.rs: pub poll: Duration,
 - src/http.rs: pub fn serve(&self, listener: &TcpListener) -> std::io::Result<()> {
 - src/lib.rs: pub mod http;
+- src/lib.rs: pub mod ui;
 - src/lib.rs: pub mod wire;
 - src/lib.rs: pub use http::{ReqError, Server, parse_request, serialize_response};
 - src/lib.rs: pub use pack_registry::{PackEntry, PackRegistry as Registry};
+- src/lib.rs: pub const JSON_CONTENT_TYPE: &str = "application/json";
+- src/lib.rs: pub const HTML_CONTENT_TYPE: &str = "text/html; charset=utf-8";
 - src/lib.rs: pub enum Method {
 - src/lib.rs: pub struct Request {
 - src/lib.rs: pub method: Method,
@@ -1344,8 +1350,10 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub body: Vec<u8>,
 - src/lib.rs: pub struct Response {
 - src/lib.rs: pub status: u16,
+- src/lib.rs: pub content_type: &'static str,
 - src/lib.rs: pub body: String,
 - src/lib.rs: pub fn route(registry: &Registry, max_body: usize, req: &Request) -> Response {
+- src/ui.rs: pub const PAGE: &str = r#"<!DOCTYPE html>
 - src/wire.rs: pub fn json_str(value: &str) -> String {
 - src/wire.rs: pub fn render_parse(pack: &str, tree: Result<Arc<GreenNode>, String>) -> String {
 - src/wire.rs: pub struct ExtractError;
