@@ -62,6 +62,18 @@ pub struct RuleDesc {
     /// Token kinds recovery must never consume (the enclosing closers) —
     /// the sync set; calibration is issue 026.
     pub sync: Vec<u16>,
+    /// Declared insertion candidates (roadmap §5.4 row 2 / §5.3's
+    /// `insert=[…]`): the tokens a missing-item recovery site inside
+    /// this rule may materialize, author order = priority (the first
+    /// candidate becomes the typed zero-width marker). Empty keeps the
+    /// generic [`runtime_core::MISSING_KIND`] sentinel default.
+    pub insert: Vec<u16>,
+    /// Speculative-parse boundary (`fragile="true"`, roadmap §5.4 row
+    /// 3 / issue 030): §7.7's `!is_fragile` reuse predicate — hosts
+    /// refusing incremental reuse for the rule's regions consult the
+    /// flag (the emitted crate exports the annotated kinds in
+    /// `FRAGILE_RULE_KINDS`).
+    pub fragile: bool,
     /// The mode monomorphization pin: the lexer mode (issue 022) this
     /// rule's region is scanned in, if the grammar is modal.
     pub mode_hook: Option<u16>,
