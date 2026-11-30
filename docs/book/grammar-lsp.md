@@ -64,8 +64,9 @@ answers per document — deterministic under name collisions.
   cursor; rules are `CompletionItemKind` 3, tokens 14, markers 24.
 - **hover** — signatures on declarations and references (the raw KDL
   node), and documentation for every annotation word (`kind`, `node`,
-  `reuse`, `wrap-error`, `lbp`/`rbp`/`assoc`, `trivia`,
-  `index-bound`, `allow-trailing`, `unicode`) and marker.
+  `reuse`, `wrap-error`, `sync`, `cold`, `allow-ambiguous`,
+  `lbp`/`rbp`/`assoc`, `trivia`, `index-bound`, `allow-trailing`,
+  `unicode`) and marker.
 - **definition** — from a reference to the declaration's name span.
 - **references** — every site of the symbol under the cursor,
   declaration included on request.
