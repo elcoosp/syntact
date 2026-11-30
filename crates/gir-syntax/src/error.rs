@@ -1,4 +1,5 @@
-//! Surface errors with byte spans (issue 004: error reporting with spans).
+//! Surface errors and warnings with byte spans (issue 004: error
+//! reporting with spans).
 
 use std::fmt;
 
@@ -57,13 +58,6 @@ pub enum SurfaceError {
         span: ByteSpan,
         /// The parser's message.
         message: String,
-    },
-    /// A top-level node that is not `language`/`tokens`/`grammar`.
-    UnknownSection {
-        /// The section name.
-        name: String,
-        /// The node span.
-        span: ByteSpan,
     },
     /// `language` appears more than once.
     DuplicateLanguage {
@@ -179,9 +173,6 @@ impl fmt::Display for SurfaceError {
             Self::Kdl { span, message } => {
                 write!(f, "KDL parse error at byte {}: {message}", span.start)
             }
-            Self::UnknownSection { name, span } => {
-                write!(f, "unknown section `{name}` at byte {}", span.start)
-            }
             Self::DuplicateLanguage { span } => {
                 write!(f, "`language` declared twice at byte {}", span.start)
             }
@@ -243,3 +234,45 @@ impl fmt::Display for SurfaceError {
 }
 
 impl std::error::Error for SurfaceError {}
+
+/// A non-fatal finding while loading a `.gir` KDL surface into a
+/// [`crate::doc::GirDoc`] (`crate::GirDoc`), always carrying the
+/// offending [`ByteSpan`].
+///
+/// Roadmap §5.1 principle 5's forward-compat contract: *"unknown
+/// annotations are errors, unknown sections are warnings
+/// (forward-compat)"*. The annotation half is
+/// [`SurfaceError::UnknownAnnotation`]; this enum is the section half —
+/// the load succeeds, the finding rides the document, and the consumer
+/// decides what to print.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SurfaceWarning {
+    /// A top-level node that is not `language`/`tokens`/`grammar` —
+    /// recorded and skipped, so a package authored against a newer
+    /// schema revision (§5.2's `manifest`/`scanner`/`recovery`/
+    /// `incremental`/`indexing`/`queries` sections, consumed by a later
+    /// compiler) still loads on this one. The section's body is never
+    /// interpreted: the loader does not pretend to read a future
+    /// section's keys, so no [`SurfaceError::UnknownAnnotation`] gate
+    /// runs inside it.
+    UnknownSection {
+        /// The section name.
+        name: String,
+        /// The node span (the whole skipped node, children included).
+        span: ByteSpan,
+    },
+}
+
+impl fmt::Display for SurfaceWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownSection { name, span } => write!(
+                f,
+                "unknown section `{name}` at byte {} — skipped (§5.1 forward-compat)",
+                span.start
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SurfaceWarning {}
