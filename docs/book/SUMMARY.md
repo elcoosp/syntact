@@ -8,6 +8,7 @@ packs that speak it, and the tooling built on top.
 - [Pack walkthrough](packs-walkthrough.md)
 - [Incremental reparsing](incremental.md)
 - [Queries](queries.md)
+- [The downstream query layer](downstream.md)
 - [Recovery](recovery.md)
 - [Generating parser crates](codegen.md)
 - [Token classes](token-classes.md)
