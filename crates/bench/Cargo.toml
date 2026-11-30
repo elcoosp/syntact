@@ -146,6 +146,14 @@ name = "fragile_gate"
 harness = false
 
 [[bench]]
+name = "lookahead_margin"
+harness = false
+
+[[bench]]
+name = "dialect_gates"
+harness = false
+
+[[bench]]
 name = "cold_rules"
 harness = false
 
