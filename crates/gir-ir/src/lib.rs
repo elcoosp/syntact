@@ -14,6 +14,6 @@ pub mod ir;
 
 pub use interner::{Interner, Sym};
 pub use ir::{
-    Associativity, Element, Grammar, GrammarBuilder, IrError, PrattHint, Rule, RuleId, TokenDef,
-    TokenId, TokenPattern,
+    Associativity, Element, Grammar, GrammarBuilder, IrError, PrattHint, Rule, RuleId,
+    SCHEMA_VERSION, TokenDef, TokenId, TokenPattern,
 };
