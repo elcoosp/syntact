@@ -100,6 +100,19 @@ pub enum SurfaceError {
         /// The kind entry span.
         span: ByteSpan,
     },
+    /// A named property key the loader never reads (roadmap §5.1
+    /// principle 5's *"unknown annotations are errors"* forward-compat
+    /// gate): a misspelled key (`nod=` for `node=`) refuses at the
+    /// entry's span instead of vanishing between the surface and the
+    /// IR. A key the loader reads but that does not apply to the
+    /// entry's rule kind is a different class — the §5.1 principle 3
+    /// inference-vs-hint disagreement, not an unknown annotation.
+    UnknownAnnotation {
+        /// The unknown key.
+        name: String,
+        /// The entry span.
+        span: ByteSpan,
+    },
     /// An entry has the wrong value type (e.g. `kind=3`).
     BadValue {
         /// What was expected.
@@ -188,6 +201,9 @@ impl fmt::Display for SurfaceError {
             }
             Self::UnknownKind { kind, span } => {
                 write!(f, "unknown kind `{kind}` at byte {}", span.start)
+            }
+            Self::UnknownAnnotation { name, span } => {
+                write!(f, "unknown annotation `{name}` at byte {}", span.start)
             }
             Self::BadValue { expected, span } => {
                 write!(f, "expected {expected} at byte {}", span.start)
