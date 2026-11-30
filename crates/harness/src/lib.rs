@@ -25,11 +25,13 @@
 //! flagship packs reuse for their own oracles.
 
 pub mod corpus;
+pub mod coverage;
 pub mod differential;
 pub mod metrics;
 pub mod runner;
 
 pub use corpus::{Case, Corpus};
+pub use coverage::{PackCoverage, ParseEventsFn, ParseFn, corpus_text, render_snapshot, run_pack};
 pub use differential::{Differential, token_shape};
 pub use metrics::MutationStats;
 pub use runner::{Report, Summary, run_corpus};
