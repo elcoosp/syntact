@@ -33,6 +33,41 @@ use crate::error::{ByteSpan, SurfaceError};
 /// Reserved words usable as backward-binding markers in `(seq)` bodies.
 pub const RESERVED_MARKERS: [&str; 5] = ["opt", "rep", "rep1", "and", "not"];
 
+// The annotation keys each node type reads (roadmap §5.1 principle 5's
+// *"unknown annotations are errors"* gate: a named entry outside its
+// node's set refuses at the entry's span — a misspelled key never
+// vanishes between the surface and the IR). Keys a rule kind does not
+// apply (`element=` on a `(seq)` rule) stay the §5.1 principle 3
+// inference-vs-hint concern, not unknown annotations.
+const LANGUAGE_KEYS: [&str; 6] = [
+    "version",
+    "extension",
+    "unicode",
+    "dialects",
+    "ir-min",
+    "ir-max",
+];
+const TOKEN_KEYS: [&str; 4] = ["kind", "node", "trivia", "index-bound"];
+const RULE_KEYS: [&str; 17] = [
+    "kind",
+    "node",
+    "reuse",
+    "wrap-error",
+    "allow-ambiguous",
+    "sync",
+    "insert",
+    "cold",
+    "fragile",
+    "margin",
+    "dialect",
+    "element",
+    "separator",
+    "allow-trailing",
+    "lbp",
+    "rbp",
+    "assoc",
+];
+
 /// Parse `.gir` KDL text into a span-preserving [`GirDoc`].
 ///
 /// # Errors
@@ -80,6 +115,7 @@ impl<'t> Loader<'t> {
                     language = Some(Self::language_meta(node)?);
                 }
                 "tokens" => {
+                    check_annotations(node, &[])?;
                     if let Some(children) = node.children() {
                         for child in children.nodes() {
                             tokens.push(self.token_decl(child)?);
@@ -87,6 +123,7 @@ impl<'t> Loader<'t> {
                     }
                 }
                 "grammar" => {
+                    check_annotations(node, &[])?;
                     if let Some(children) = node.children() {
                         for child in children.nodes() {
                             rules.push(self.rule_decl(child)?);
@@ -124,6 +161,7 @@ impl<'t> Loader<'t> {
                 span: name_span,
             });
         };
+        check_annotations(node, &LANGUAGE_KEYS)?;
         let mut meta = LanguageMeta {
             name: name.clone(),
             version: String::new(),
@@ -219,6 +257,7 @@ impl<'t> Loader<'t> {
         let name_span = ByteSpan::from(node.name().span());
         let name = node.name().value().to_owned();
         self.check_name(&name, name_span)?;
+        check_annotations(node, &TOKEN_KEYS)?;
 
         let args: Vec<&KdlEntry> = node
             .entries()
@@ -291,6 +330,7 @@ impl<'t> Loader<'t> {
         let name_span = ByteSpan::from(node.name().span());
         let name = node.name().value().to_owned();
         self.check_name(&name, name_span)?;
+        check_annotations(node, &RULE_KEYS)?;
 
         let kind_entry = prop(node, "kind").ok_or(SurfaceError::MissingArg {
             expected: "kind=alt|seq|sep",
@@ -567,6 +607,26 @@ fn prop_all<'n>(node: &'n KdlNode, key: &str) -> Vec<&'n KdlEntry> {
         .iter()
         .filter(|entry| entry.name().is_some_and(|name| name.value() == key))
         .collect()
+}
+
+/// The §5.1 principle 5 annotation gate (*"unknown annotations are
+/// errors"*): every named entry must be a key `keys` lists, or the load
+/// refuses with [`SurfaceError::UnknownAnnotation`] at the entry's span.
+/// Positional entries (the `language` name, token/rule match values)
+/// never enter the gate.
+fn check_annotations(node: &KdlNode, keys: &[&str]) -> Result<(), SurfaceError> {
+    for entry in node.entries() {
+        if let Some(name) = entry.name() {
+            let key = name.value();
+            if !keys.contains(&key) {
+                return Err(SurfaceError::UnknownAnnotation {
+                    name: key.to_owned(),
+                    span: ByteSpan::from(entry.span()),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A boolean property (default false).
