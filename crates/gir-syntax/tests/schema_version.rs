@@ -3,12 +3,14 @@
 //! packages declare `ir_min`/`ir_max`; unknown annotations are errors,
 //! unknown sections are warnings (forward-compat)."*).
 //!
-//! The unknown-section half shipped with the loader
-//! (`SurfaceError::UnknownSection`; unknown annotation KEYS refused via
-//! `SurfaceError::UnknownAnnotation` — see `annotation_gate.rs`), and
-//! this suite pins the versioning half: the canonical IR schema version
-//! ([`gir_ir::SCHEMA_VERSION`]) and the package's declared range — the
-//! `language` node's `ir-min=`/`ir-max=` keys.
+//! The unknown-section half shipped with the loader as a warning
+//! ([`gir_syntax::SurfaceWarning::UnknownSection`]; unknown annotation
+//! KEYS refused via `SurfaceError::UnknownAnnotation` — see
+//! `annotation_gate.rs`, section warnings pinned in
+//! `section_warnings.rs`), and this suite pins the versioning half: the
+//! canonical IR schema version ([`gir_ir::SCHEMA_VERSION`]) and the
+//! package's declared range — the `language` node's `ir-min=`/`ir-max=`
+//! keys.
 //!
 //! The forward-compat contract (and the semver policy's "new surface
 //! syntax must load old documents unchanged"): keys absent means no
