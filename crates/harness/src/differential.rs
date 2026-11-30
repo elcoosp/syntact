@@ -246,6 +246,8 @@ pub fn json_desc() -> Desc {
                     Pat::Tok(jk::RBRACE),
                 ]),
                 sync: vec![jk::COMMA, jk::RBRACE, jk::RBRACK],
+                insert: Vec::new(),
+                fragile: false,
                 mode_hook: None,
             },
             RuleDesc {
@@ -262,12 +264,16 @@ pub fn json_desc() -> Desc {
                     Pat::Tok(jk::RBRACK),
                 ]),
                 sync: vec![jk::COMMA, jk::RBRACE, jk::RBRACK],
+                insert: Vec::new(),
+                fragile: false,
                 mode_hook: None,
             },
             RuleDesc {
                 node_kind: 2, // pair
                 body: Pat::Seq(vec![Pat::Tok(3), Pat::Tok(jk::COLON), value()]),
                 sync: vec![jk::COMMA, jk::RBRACE, jk::RBRACK],
+                insert: Vec::new(),
+                fragile: false,
                 mode_hook: None,
             },
         ],
