@@ -818,7 +818,6 @@ fn valid_name(name: &str) -> Result<(), RenameError> {
 fn error_span(error: &SurfaceError) -> ByteSpan {
     match error {
         SurfaceError::Kdl { span, .. }
-        | SurfaceError::UnknownSection { span, .. }
         | SurfaceError::DuplicateLanguage { span }
         | SurfaceError::MissingLanguageName { span }
         | SurfaceError::DuplicateName { span, .. }
