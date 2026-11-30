@@ -182,6 +182,7 @@ fn json_desc() -> Desc {
                 sync: vec![tk::COMMA, tk::RBRACE, tk::RBRACK],
                 insert: Vec::new(),
                 fragile: false,
+                margin: None,
                 mode_hook: None,
             },
             // 1: array = `[` (value (`,` value)*)? `]` — guarded by the
@@ -202,6 +203,7 @@ fn json_desc() -> Desc {
                 sync: vec![tk::COMMA, tk::RBRACE, tk::RBRACK],
                 insert: Vec::new(),
                 fragile: false,
+                margin: None,
                 mode_hook: None,
             },
             // 2: pair = STRING `:` value
@@ -211,6 +213,7 @@ fn json_desc() -> Desc {
                 sync: vec![tk::COMMA, tk::RBRACE, tk::RBRACK],
                 insert: Vec::new(),
                 fragile: false,
+                margin: None,
                 mode_hook: None,
             },
         ],
@@ -426,6 +429,7 @@ fn mode_hooks_are_pinned_in_the_descriptor() {
             sync: vec![],
             insert: Vec::new(),
             fragile: false,
+            margin: None,
             mode_hook: Some(3),
         }],
         exprs: vec![],
