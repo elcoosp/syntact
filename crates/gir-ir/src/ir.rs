@@ -713,6 +713,18 @@ impl GrammarBuilder {
         self
     }
 
+    /// Set the `cold` annotation on a rule (roadmap §5.4 row 5): a
+    /// cold path the codegen places `#[cold]` on in the emitted
+    /// parser. The interpreter ignores it (placement is a codegen
+    /// concern); recovery regions are cold without any annotation.
+    ///
+    /// # Panics
+    /// When `id` is out of bounds (not a declared rule).
+    pub fn set_cold(&mut self, id: RuleId, cold: bool) -> &mut Self {
+        self.rules[usize::try_from(id.0).expect("rule id in bounds")].cold = cold;
+        self
+    }
+
     /// Set the `list` annotation (separated-sugar origin) on a rule.
     ///
     /// # Panics
@@ -764,6 +776,13 @@ impl GrammarBuilder {
     }
 
     /// Set the missing-token insertion candidates on a rule.
+    ///
+    /// Currently unreachable from the `.gir` surface (no `insert=` key
+    /// parses; §5.4 row 2's `insert=[..]` tail) and unconsumed by the
+    /// recovery planner, whose insertion candidates derive from the
+    /// shadow automaton's expected sets. Kept as the declared-insert
+    /// seam the API freeze pins; the surface key lands with the
+    /// planner-side declared-insert work.
     ///
     /// # Panics
     /// When `id` is out of bounds (not a declared rule).
