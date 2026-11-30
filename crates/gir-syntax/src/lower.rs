@@ -24,6 +24,11 @@ impl GirDoc {
         if self.language.unicode {
             builder.unicode();
         }
+        // Declared dialects (roadmap §5.2's manifest / §5.4 row 6):
+        // the set rule gates validate against.
+        for dialect in &self.language.dialects {
+            builder.dialect(dialect);
+        }
 
         // Declared literal tokens double as the anonymous-literal dedup
         // table: `"{"` in a rule body reuses `lbrace` instead of minting
@@ -114,6 +119,36 @@ impl GirDoc {
             }
             if rule.fragile {
                 builder.set_fragile(id, true);
+            }
+            // Declared lookahead margin (roadmap §5.4 row 3 / §5.3's
+            // incremental block): the recorded lookahead extent §7.7's
+            // reuse predicate consumes. The declared value rides the
+            // descriptors into the gate and the emitted crate's
+            // `RULE_MARGINS` export; absent keeps `None` — the §5.4
+            // default-inference column's lezer default applies at the
+            // host.
+            if let Some(margin) = rule.margin {
+                builder.set_margin(id, margin);
+            }
+            // Dialect gate (roadmap §5.4 row 6): the name must
+            // reference a declared dialect — the gate is a reference,
+            // and the surface has the span for a precise error.
+            if let Some(dialect) = &rule.dialect {
+                if !self
+                    .language
+                    .dialects
+                    .iter()
+                    .any(|declared| declared == dialect)
+                {
+                    return Err(SurfaceError::Ir {
+                        span: rule.span,
+                        message: format!(
+                            "rule `{}` gates on dialect `{dialect}`, which the language does not declare (dialects=…)",
+                            rule.name
+                        ),
+                    });
+                }
+                builder.set_dialect_rule(id, dialect);
             }
             if let Some(pratt) = rule.pratt {
                 builder.set_pratt(id, pratt);
