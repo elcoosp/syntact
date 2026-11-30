@@ -41,6 +41,7 @@ fn fixture_desc() -> Desc {
             sync: vec![tk::C],
             insert: Vec::new(),
             fragile: false,
+            margin: None,
             mode_hook: None,
         }],
         exprs: Vec::new(),
