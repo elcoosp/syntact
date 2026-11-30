@@ -157,8 +157,6 @@ impl<T: Into<f64>> Shape for Sq<T> {
 
 pub enum Either<L, R> { Left(L), Right(R) }
 
-unsafe fn raw(p: *const u8) -> &'static u8 { unsafe { &*p } }
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let closure = |x: i32, y| -> i32 { x + y };
     let r = 0..=10;
