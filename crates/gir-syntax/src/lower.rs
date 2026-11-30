@@ -29,6 +29,9 @@ impl GirDoc {
         // table: `"{"` in a rule body reuses `lbrace` instead of minting
         // a duplicate token for the same text.
         let mut declared_lits: HashMap<String, TokenId> = HashMap::new();
+        // Trivia token names — rejected as declared sync tokens (§5.4
+        // row 2: the sync set is a stop set over clean-feed tokens).
+        let mut trivia_names: std::collections::HashSet<String> = std::collections::HashSet::new();
         for token in &self.tokens {
             let id = match &token.kind {
                 TokenKindSurf::Lit { text } => {
@@ -46,6 +49,9 @@ impl GirDoc {
             })?;
             builder.set_node(id, token.node);
             builder.set_trivia(id, token.trivia);
+            if token.trivia {
+                trivia_names.insert(token.name.clone());
+            }
             if let Some(bound) = &token.index_bound {
                 builder.set_index_bound(id, bound);
             }
@@ -77,6 +83,33 @@ impl GirDoc {
             builder.set_reuse(id, rule.reuse);
             builder.set_wrap_error(id, rule.wrap_error);
             builder.set_allow_ambiguous(id, rule.allow_ambiguous);
+            // Declared sync set (roadmap §5.4 row 2 / §5.3's recovery
+            // block): names resolve against the token table, trivia is
+            // rejected (the clean feed never carries it — a trivia sync
+            // site could never fire), and the declared list wins over
+            // the FOLLOW inference in `descent-lower`.
+            if !rule.sync.is_empty() {
+                let mut tokens = Vec::with_capacity(rule.sync.len());
+                for name in &rule.sync {
+                    let id = builder.token_id(name).ok_or(SurfaceError::UnknownRef {
+                        name: name.clone(),
+                        span: rule.span,
+                    })?;
+                    if trivia_names.contains(name) {
+                        return Err(SurfaceError::Ir {
+                            span: rule.span,
+                            message: format!(
+                                "sync token `{name}` is trivia — the clean feed never carries it"
+                            ),
+                        });
+                    }
+                    tokens.push(id);
+                }
+                builder.add_sync(id, &tokens);
+            }
+            if rule.cold {
+                builder.set_cold(id, true);
+            }
             if let Some(pratt) = rule.pratt {
                 builder.set_pratt(id, pratt);
             }
