@@ -16,6 +16,11 @@ pub struct LanguageMeta {
     pub extensions: Vec<String>,
     /// Unicode-aware lexing flag.
     pub unicode: bool,
+    /// Declared dialect names (`dialects="core,lts"`, roadmap §5.2's
+    /// manifest / §5.4 row 6) — the set rule gates may reference.
+    /// Empty = the §5.4 default-inference column: a single dialect,
+    /// every rule applies.
+    pub dialects: Vec<String>,
     /// The `language` node span.
     pub span: ByteSpan,
 }
@@ -190,6 +195,17 @@ pub struct RuleDecl {
     /// incremental reuse for the rule's subtrees, and the emitted crate
     /// exports the annotated kinds for its hosts.
     pub fragile: bool,
+    /// Declared lookahead margin (`margin="25"`, roadmap §5.4 row 3 /
+    /// §5.3's incremental block `margin = 25`): how far past a region's
+    /// own tokens the rule's parse may peek — the recorded lookahead
+    /// extent §7.7's reuse predicate consumes. Absent = the §5.4
+    /// default-inference column (the host's lezer default applies).
+    pub margin: Option<u32>,
+    /// Dialect gate (`dialect="lts"`, roadmap §5.4 row 6): the rule is
+    /// active only when its dialect is selected — the lowering's
+    /// selection projects the rule out of the descriptor program.
+    /// Absent = ungated (every selection includes the rule).
+    pub dialect: Option<String>,
     /// Pratt precedence hint (`lbp=`/`rbp=`/`assoc=` properties).
     pub pratt: Option<PrattHint>,
     /// The whole node span.
