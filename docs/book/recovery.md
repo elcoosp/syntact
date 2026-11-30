@@ -160,6 +160,22 @@ fn stray_token_plans_a_single_delete() {
 ```
 
 
+The diagnostics the parser emits carry the §7.5 enrichment: every
+error event rides a structured detail — a severity, the repair
+provenance (the sync fallback or the recovery step), and the expected
+set rendered in the biome `expected_token_any` format ("expected one
+of `"`, `}`, end of input"). The engine side table (`Run::error_sites`)
+records the mismatch-point expectation; the packs' static tables carry
+the display spellings, and the static message text is pinned to the
+shared renderer by a parity test, so the clause cannot drift:
+
+```text
+syntax error — expected one of `:`, end of input
+  --> input:1:6
+   | {"a" 1}
+   |      ^
+```
+
 In the packs, the planned repairs ride the trace: `syntact trace json
 broken.json` prints, per recovery region, the repair ops and the resync
 point — the same plan the parser applies while wrapping damage in
