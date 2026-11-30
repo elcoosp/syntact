@@ -824,6 +824,7 @@ fn error_span(error: &SurfaceError) -> ByteSpan {
         | SurfaceError::DuplicateName { span, .. }
         | SurfaceError::ReservedName { span, .. }
         | SurfaceError::UnknownKind { span, .. }
+        | SurfaceError::UnknownAnnotation { span, .. }
         | SurfaceError::BadValue { span, .. }
         | SurfaceError::MissingArg { span, .. }
         | SurfaceError::DanglingMarker { span, .. }
