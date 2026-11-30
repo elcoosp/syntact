@@ -1,6 +1,7 @@
 //! The determinism report (issue 012): per-rule LL(1)/Pratt verdicts,
-//! conflict sites, backend classification, and the ambiguity marks
-//! (roadmap §6.2 / ADR-007) consumed by codegen and the CLI.
+//! conflict sites, backend classification, the §6.2 determinism-score
+//! aggregate, and the ambiguity marks (roadmap §6.2 / ADR-007) consumed
+//! by codegen and the CLI.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -10,6 +11,79 @@ use lr_shadow::ConflictKind;
 
 use crate::first_follow::{FirstSets, FollowSets};
 use crate::ll1::Obstruction;
+
+/// The §6.2 determinism-score aggregate (*"Output artifacts (all
+/// first-class CLI reports): determinism score: 98.7% of productions
+/// deterministic (LL(1): 91.2%, k>1: 7.5%)"*) over one report's
+/// verdicts.
+///
+/// The honest mapping onto the codebase's classification: the
+/// denominator is the reachable productions (unreachable rules never
+/// ship in a parser); the deterministic set is the descent + pratt
+/// backends — one-token dispatch, or dispatch the pratt tables resolve
+/// (the §6.2 "k>1"/checkpoint-deterministic analogue); table fallback
+/// and GLR-island candidates stay OUT of the deterministic set (the
+/// score reports determinism, not build viability —
+/// [`DeterminismReport::all_deterministic`] already answers that with
+/// the island-accepted semantics). The percentages are shares of the
+/// productions, so the score is the LL(1) share plus the k>1 share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeterminismScore {
+    /// Reachable productions classified (the denominator).
+    pub productions: usize,
+    /// Productions the compiler parses deterministically (descent +
+    /// pratt backends).
+    pub deterministic: usize,
+    /// Deterministic productions dispatchable with ONE token of
+    /// lookahead (the LL(1) share).
+    pub ll1: usize,
+    /// Deterministic productions that needed more than one token of
+    /// lookahead — pratt-table dispatch (the k>1 share).
+    pub k_gt_1: usize,
+}
+
+impl DeterminismScore {
+    /// The deterministic share, in percent (one decimal in the
+    /// [`Display`](fmt::Display) render). Zero productions score zero —
+    /// nothing to classify is nothing deterministic.
+    #[must_use]
+    pub fn percent_deterministic(&self) -> f64 {
+        self.share(self.deterministic)
+    }
+
+    /// The LL(1) share, in percent.
+    #[must_use]
+    pub fn percent_ll1(&self) -> f64 {
+        self.share(self.ll1)
+    }
+
+    /// The k>1 share, in percent.
+    #[must_use]
+    pub fn percent_k_gt_1(&self) -> f64 {
+        self.share(self.k_gt_1)
+    }
+
+    /// One share over the production denominator, in percent.
+    fn share(&self, count: usize) -> f64 {
+        if self.productions == 0 {
+            return 0.0;
+        }
+        100.0 * count as f64 / self.productions as f64
+    }
+}
+
+impl fmt::Display for DeterminismScore {
+    /// The §6.2 artifact line, one decimal per share.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "determinism score: {:.1}% of productions deterministic (LL(1): {:.1}%, k>1: {:.1}%)",
+            self.percent_deterministic(),
+            self.percent_ll1(),
+            self.percent_k_gt_1()
+        )
+    }
+}
 
 /// Which backend generates the code for a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -238,12 +312,40 @@ impl DeterminismReport {
             .filter(|verdict| verdict.reachable)
             .all(|verdict| !matches!(verdict.backend, Backend::Table))
     }
+
+    /// The §6.2 determinism-score aggregate over the verdicts: reachable
+    /// productions, the deterministic set (descent + pratt), and its
+    /// LL(1)/k>1 split. See [`DeterminismScore`] for the exact mapping.
+    #[must_use]
+    pub fn score(&self) -> DeterminismScore {
+        let reachable: Vec<&RuleVerdict> = self
+            .verdicts
+            .iter()
+            .filter(|verdict| verdict.reachable)
+            .collect();
+        let ll1 = reachable.iter().filter(|verdict| verdict.ll1).count();
+        // Pratt-table dispatch is the k>1 analogue: not one-token
+        // LL(1)-dispatchable, still deterministic. (An LL(1)-dispatchable
+        // pratt rule already sits in the ll1 bucket.)
+        let k_gt_1 = reachable
+            .iter()
+            .filter(|verdict| !verdict.ll1 && verdict.backend == Backend::Pratt)
+            .count();
+        DeterminismScore {
+            productions: reachable.len(),
+            deterministic: ll1 + k_gt_1,
+            ll1,
+            k_gt_1,
+        }
+    }
 }
 
 impl fmt::Display for DeterminismReport {
     /// Deterministic snapshot form (issue 012 report snapshots):
     /// one line per rule, one per LL(1) conflict, then the ambiguity
-    /// sections with their two derivations, in stable order.
+    /// sections with their two derivations, in stable order — closed by
+    /// the §6.2 determinism-score aggregate (the report's headline
+    /// artifact, computed over the per-rule verdicts above it).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for verdict in &self.verdicts {
             writeln!(
@@ -266,7 +368,7 @@ impl fmt::Display for DeterminismReport {
         for ambiguity in &self.ambiguities {
             writeln!(f, "{ambiguity}")?;
         }
-        Ok(())
+        writeln!(f, "{}", self.score())
     }
 }
 
