@@ -72,8 +72,14 @@ pub trait Visitor {
 ///     fn enter(&mut self, _n: &GreenNode) -> ControlFlow<()> { self.nodes += 1; ControlFlow::Continue(()) }
 ///     fn token(&mut self, _k: u16, _r: std::ops::Range<u32>) -> ControlFlow<()> { self.tokens += 1; ControlFlow::Continue(()) }
 /// }
-/// let leaf = Arc::new(GreenNode { parse_state: runtime_core::tree::PARSE_STATE_NONE, kind: 1, text_len: 2, has_error: false, children: vec![GreenChild::Token { kind: 10, text_len: 2 }] });
-/// let root = Arc::new(GreenNode { parse_state: runtime_core::tree::PARSE_STATE_NONE, kind: 0, text_len: 3, has_error: false, children: vec![GreenChild::Node(leaf), GreenChild::Token { kind: 20, text_len: 1 }] });
+/// let leaf = Arc::new(GreenNode {
+///     error_cost: 0,
+///     has_changes: false,
+///     parse_state: runtime_core::tree::PARSE_STATE_NONE, kind: 1, text_len: 2, has_error: false, children: vec![GreenChild::Token { kind: 10, text_len: 2 }] });
+/// let root = Arc::new(GreenNode {
+///     error_cost: 0,
+///     has_changes: false,
+///     parse_state: runtime_core::tree::PARSE_STATE_NONE, kind: 0, text_len: 3, has_error: false, children: vec![GreenChild::Node(leaf), GreenChild::Token { kind: 20, text_len: 1 }] });
 /// let mut c = Counter { nodes: 0, tokens: 0 };
 /// visit(&root, &mut c);
 /// assert_eq!(c.nodes, 2); // root + leaf
@@ -116,6 +122,8 @@ mod tests {
     /// `root(0) { node(1) { tok(10, 0..2) } tok(20, 2..3) }`.
     fn sample() -> Arc<GreenNode> {
         let inner = Arc::new(GreenNode {
+            error_cost: 0,
+            has_changes: false,
             parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 1,
             text_len: 2,
@@ -126,6 +134,8 @@ mod tests {
             }],
         });
         Arc::new(GreenNode {
+            error_cost: 0,
+            has_changes: false,
             parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 0,
             text_len: 3,
@@ -225,6 +235,8 @@ mod tests {
     #[test]
     fn visit_handles_empty_root() {
         let root = Arc::new(GreenNode {
+            error_cost: 0,
+            has_changes: false,
             parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 7,
             text_len: 0,
@@ -240,6 +252,8 @@ mod tests {
     fn visit_drives_a_deeper_tree_without_loss() {
         // root(0) { a(1) { b(2) { tok(9, 0..1) } tok(8, 1..2) } tok(7, 2..3) }
         let leaf_b = Arc::new(GreenNode {
+            error_cost: 0,
+            has_changes: false,
             parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 2,
             text_len: 1,
@@ -250,6 +264,8 @@ mod tests {
             }],
         });
         let a = Arc::new(GreenNode {
+            error_cost: 0,
+            has_changes: false,
             parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 1,
             text_len: 2,
@@ -263,6 +279,8 @@ mod tests {
             ],
         });
         let root = Arc::new(GreenNode {
+            error_cost: 0,
+            has_changes: false,
             parse_state: crate::tree::PARSE_STATE_NONE,
             kind: 0,
             text_len: 3,
