@@ -4,8 +4,9 @@
 //! unknown sections are warnings (forward-compat)."*).
 //!
 //! Plan line pinned (§5.1 principle 5): *"unknown annotations are
-//! errors"*. The loader has refused unknown **sections**
-//! ([`SurfaceError::UnknownSection`]) and unknown **kinds**
+//! errors"*. The loader has warned-and-skipped unknown **sections**
+//! ([`gir_syntax::SurfaceWarning::UnknownSection`], pinned in
+//! `section_warnings.rs`) and refused unknown **kinds**
 //! ([`SurfaceError::UnknownKind`]) since issue 004 — but a misspelled
 //! annotation **key** (`nod="true"` for `node="true"`) matched no handler
 //! and was silently dropped: the load succeeded and the annotation never
