@@ -130,6 +130,8 @@ impl<'t> Loader<'t> {
             extensions: Vec::new(),
             unicode: false,
             dialects: Vec::new(),
+            ir_min: None,
+            ir_max: None,
             span,
         };
         if let Some(version) = prop(node, "version") {
@@ -140,6 +142,22 @@ impl<'t> Loader<'t> {
         }
         if let Some(unicode) = prop(node, "unicode") {
             meta.unicode = as_bool(unicode)?;
+        }
+        // The declared IR schema range (roadmap §5.1 principle 5: "The
+        // IR has a schema version; packages declare `ir_min`/`ir_max`").
+        // Absent keys mean no constraint — old documents load unchanged
+        // against any schema (forward-compat); a declared range that
+        // excludes the loader's [`gir_ir::SCHEMA_VERSION`] refuses at
+        // the `language` node's span.
+        meta.ir_min = Self::schema_bound(node, "ir-min")?;
+        meta.ir_max = Self::schema_bound(node, "ir-max")?;
+        let (lower, upper) = (meta.ir_min.unwrap_or(0), meta.ir_max.unwrap_or(u32::MAX));
+        if !((lower..=upper).contains(&gir_ir::SCHEMA_VERSION)) {
+            return Err(SurfaceError::SchemaRange {
+                range: (lower, upper),
+                actual: gir_ir::SCHEMA_VERSION,
+                span,
+            });
         }
         // Declared dialect names (roadmap §5.2's manifest / §5.4 row
         // 6): one comma-separated string entry, split on `,`. Empty
@@ -160,6 +178,24 @@ impl<'t> Loader<'t> {
             }
         }
         Ok(meta)
+    }
+
+    /// One schema bound (`ir-min=`/`ir-max=`, roadmap §5.1 principle
+    /// 5): a decimal u32 string entry. Absent = unbounded on that side.
+    fn schema_bound(node: &KdlNode, key: &str) -> Result<Option<u32>, SurfaceError> {
+        let Some(entry) = prop(node, key) else {
+            return Ok(None);
+        };
+        let span = ByteSpan::from(entry.span());
+        let text = as_string(entry)?;
+        let bound = text
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| SurfaceError::BadValue {
+                expected: "a decimal schema version (e.g. `ir-min=\"1\"`)",
+                span,
+            })?;
+        Ok(Some(bound))
     }
 
     fn check_name(&mut self, name: &str, span: ByteSpan) -> Result<(), SurfaceError> {
