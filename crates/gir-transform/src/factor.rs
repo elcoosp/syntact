@@ -192,6 +192,8 @@ fn push_helper_rule(grammar: &mut Grammar, base: &str, body: Element) -> RuleId 
         pratt: None,
         sync: Vec::new(),
         insert: Vec::new(),
+        margin: None,
+        dialect: None,
     });
     id
 }
