@@ -72,6 +72,31 @@ fn check_grammar_and_document() {
 }
 
 #[test]
+fn check_loads_a_forward_compat_package() {
+    // Roadmap §5.1 principle 5's *"unknown sections are warnings
+    // (forward-compat)"*: a package declaring a §5.2 section the loader
+    // does not model yet (`recovery`, `scanner`, …) loads with the
+    // warning surfaced on stderr (`warning: …`) — the verdict stays the
+    // exit code, and `check` reports ok where the pre-warning loader
+    // refused the whole file.
+    let sectioned = format!(
+        "{JSON_GIR}recovery {{\n    object sync=\"}}\"\n}}\nscanner {{\n    modes stack=\"normal\"\n}}\n"
+    );
+    let grammar = temp_file("forward.gir", &sectioned);
+    assert_eq!(
+        cli::run(["check", grammar.to_str().expect("path")]).expect("runs"),
+        cli::OK
+    );
+    // The same package through `build`: warnings print, the compile
+    // verdict is unchanged.
+    assert_eq!(
+        cli::run(["build", grammar.to_str().expect("path")]).expect("runs"),
+        cli::OK
+    );
+    let _ = std::fs::remove_file(grammar);
+}
+
+#[test]
 fn build_reports_pipeline_stages() {
     let grammar = temp_file("build.gir", JSON_GIR);
     let code = cli::run(["build", grammar.to_str().expect("path")]).expect("runs");
