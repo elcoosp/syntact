@@ -23,6 +23,7 @@ pub use first_follow::{FirstSet, FirstSets, FollowSets, LookSet};
 pub use heatmap::{AmbiguityHeatmap, ConflictProfile, HeatRow, profile};
 pub use ll1::{Conflict, Ll1Verdict, Obstruction};
 pub use report::{
-    Ambiguity, Backend, ConflictSite, DeterminismReport, RuleVerdict, left_recursion,
+    Ambiguity, Backend, ConflictSite, DeterminismReport, DeterminismScore, RuleVerdict,
+    left_recursion,
 };
 pub use suggest::{Suggestion, classify};
