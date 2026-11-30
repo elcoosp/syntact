@@ -147,6 +147,16 @@ pub enum Rejection {
     /// stream is unchanged (every path already equals a fresh lex — the
     /// issue 030 equivalence gate).
     RegionSwitch,
+    /// The region's root rule is a declared speculative-parse boundary
+    /// (§5.4 row 3's `fragile="true"`): §7.7's `!is_fragile` reuse
+    /// predicate refuses the credit outright, exactly like tree-sitter
+    /// rejecting a reusable node with `is_fragile` set and lezer's
+    /// strict mode refusing a boundary subtree — the region may hold
+    /// the alternative reading, so splicing its old stream across an
+    /// edit risks the wrong interpretation. The caller drops the old
+    /// region tree and parses the region fresh. The returned stream is
+    /// unchanged (the issue 030 equivalence gate).
+    FragileRegion,
 }
 
 /// The engine's product: the new token stream, the stats, and the
@@ -436,6 +446,39 @@ impl Engine<'_> {
             self.incremental_edit_with_brackets(old_source, old_tokens, edit, brackets);
         if old_region != new_region {
             outcome.rejection = Some(Rejection::RegionSwitch);
+            outcome.stats.fast_path_hits = 0;
+            outcome.stats.reused_tokens = 0;
+        }
+        outcome
+    }
+
+    /// The §7.7 `!is_fragile` reuse predicate on the region seam: a
+    /// region whose root rule the grammar declares `fragile="true"` (a
+    /// speculative-parse boundary — the annotation reaches the host
+    /// through the lowering's descriptors and the emitted crate's
+    /// `FRAGILE_RULE_KINDS` table) never reuses. The reuse credit is
+    /// refused ([`Rejection::FragileRegion`], hit/reuse counters
+    /// zeroed) and the returned stream stays fresh-lex-identical — the
+    /// refusal is the caller's signal to drop the old region tree and
+    /// reparse the region fresh. An existing
+    /// [`Rejection::RegionSwitch`] stands (the stronger, more specific
+    /// predicate; the state gate's discipline).
+    #[must_use]
+    pub fn incremental_edit_with_region_safety(
+        &self,
+        old_source: &str,
+        old_tokens: &[(u16, Range<u32>)],
+        old_region: ContextHash,
+        edit: Edit,
+        brackets: &[(u16, u16)],
+        new_region: ContextHash,
+        old_fragile: bool,
+    ) -> Outcome {
+        let mut outcome = self.incremental_edit_with_region(
+            old_source, old_tokens, old_region, edit, brackets, new_region,
+        );
+        if old_fragile && outcome.rejection.is_none() {
+            outcome.rejection = Some(Rejection::FragileRegion);
             outcome.stats.fast_path_hits = 0;
             outcome.stats.reused_tokens = 0;
         }
