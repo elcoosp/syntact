@@ -28,7 +28,7 @@ use crate::doc::{
     GirDoc, ItemSurf, LanguageMeta, Marker, RuleDecl, RuleKindSurf, SepCfg, SeqEl, TokenDecl,
     TokenKindSurf,
 };
-use crate::error::{ByteSpan, SurfaceError};
+use crate::error::{ByteSpan, SurfaceError, SurfaceWarning};
 
 /// Reserved words usable as backward-binding markers in `(seq)` bodies.
 pub const RESERVED_MARKERS: [&str; 5] = ["opt", "rep", "rep1", "and", "not"];
@@ -70,10 +70,14 @@ const RULE_KEYS: [&str; 17] = [
 
 /// Parse `.gir` KDL text into a span-preserving [`GirDoc`].
 ///
+/// Unknown top-level sections are not structural problems: they are
+/// recorded on the returned document ([`GirDoc::warnings`], roadmap
+/// §5.1 principle 5's forward-compat contract) and skipped.
+///
 /// # Errors
 /// [`SurfaceError`] with the offending [`ByteSpan`] for any structural
-/// problem: unknown sections, unknown kinds, duplicate names, malformed
-/// entries, reserved words.
+/// problem: unknown kinds, duplicate names, malformed entries, reserved
+/// words, unknown annotations.
 pub fn load(text: &str) -> Result<GirDoc, SurfaceError> {
     let doc = KdlDocument::parse(text).map_err(|err| {
         let diagnostic = err.diagnostics.first();
@@ -103,6 +107,7 @@ impl<'t> Loader<'t> {
         let mut language: Option<LanguageMeta> = None;
         let mut tokens: Vec<TokenDecl> = Vec::new();
         let mut rules: Vec<RuleDecl> = Vec::new();
+        let mut warnings: Vec<SurfaceWarning> = Vec::new();
 
         for node in doc.nodes() {
             match node.name().value() {
@@ -131,7 +136,13 @@ impl<'t> Loader<'t> {
                     }
                 }
                 other => {
-                    return Err(SurfaceError::UnknownSection {
+                    // Roadmap §5.1 principle 5's *"unknown sections are
+                    // warnings (forward-compat)"*: the node is recorded
+                    // and skipped, the walk continues, and the whole
+                    // node — children included — is never interpreted
+                    // (no [`SurfaceError::UnknownAnnotation`] gate runs
+                    // inside a section this loader does not model).
+                    warnings.push(SurfaceWarning::UnknownSection {
                         name: other.to_owned(),
                         span: span_of(node),
                     });
@@ -144,6 +155,7 @@ impl<'t> Loader<'t> {
             language,
             tokens,
             rules,
+            warnings,
         })
     }
 
