@@ -521,9 +521,15 @@ fn rule_decl(name: String, kind: RuleKindSurf, node: bool, pratt: Option<PrattHi
         // The importer declares no sync sets — converted grammars ride
         // the FOLLOW-derived inference (§5.4 row 2's default column).
         sync: Vec::new(),
+        // No insertion candidates on converted grammars either — the
+        // generic missing-marker default stands (§5.4 row 2).
+        insert: Vec::new(),
         // No cold annotations on converted grammars (§5.4 row 5's
         // default: inference decides).
         cold: false,
+        // No speculative-parse boundaries on converted grammars —
+        // reuse rides the §7.7 predicate defaults (§5.4 row 3).
+        fragile: false,
         pratt,
         span: ByteSpan::empty(0),
         name_span: ByteSpan::empty(0),
