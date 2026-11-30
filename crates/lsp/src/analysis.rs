@@ -371,6 +371,15 @@ pub fn annotation_doc(word: &str) -> Option<&'static str> {
         "fragile" => {
             "`fragile=\"true\"` marks the rule a speculative-parse boundary — §7.7's `!is_fragile` reuse predicate refuses incremental reuse for the rule's regions (roadmap §5.4 row 3)."
         }
+        "margin" => {
+            "`margin=25` declares the rule's lookahead margin — how far past a region's own tokens its parse may peek; §7.7's recorded-lookahead reuse predicate refuses incremental reuse when an edit intrudes into the peeked window (roadmap §5.4 row 3)."
+        }
+        "dialects" => {
+            "The declared dialect set (`dialects=\"core,lts\"`, roadmap §5.2's manifest / §5.4 row 6) — the names rule gates may reference. Empty: a single dialect, every rule applies."
+        }
+        "dialect" => {
+            "`dialect=\"lts\"` gates the rule on a declared dialect — a selection that omits it projects the rule out of the descriptor program (roadmap §5.4 row 6)."
+        }
         "allow-ambiguous" => {
             "`allow-ambiguous=\"true\"` accepts the rule's ambiguous regions as GLR island candidates instead of table fallback (roadmap §6.2, ADR-007)."
         }
