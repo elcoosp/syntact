@@ -359,6 +359,15 @@ pub fn annotation_doc(word: &str) -> Option<&'static str> {
         "wrap-error" => {
             "`wrap-error=\"true\"` lets recovery wrap offending regions of this rule in ERROR nodes."
         }
+        "sync" => {
+            "`sync=\"tok,…\"` declares the rule's recovery stop set — wins over the FOLLOW-derived default (roadmap §5.4 row 2)."
+        }
+        "cold" => {
+            "`cold=\"true\"` places the rule's emitted parser function `#[cold]`; recovery paths are cold without it (roadmap §5.4 row 5)."
+        }
+        "allow-ambiguous" => {
+            "`allow-ambiguous=\"true\"` accepts the rule's ambiguous regions as GLR island candidates instead of table fallback (roadmap §6.2, ADR-007)."
+        }
         "lbp" => {
             "Pratt left binding power. A rule with `lbp`/`rbp` lowers to precedence climbing (issue 023)."
         }
