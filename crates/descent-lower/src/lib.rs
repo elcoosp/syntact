@@ -164,6 +164,33 @@ pub enum LowerError {
         /// The pratt rule's name.
         rule: String,
     },
+    /// An active dialect name the grammar never declared (§5.4 row 6:
+    /// selections reference the manifest's `dialects`).
+    UnknownDialect {
+        /// The unknown active name.
+        dialect: String,
+    },
+    /// A rule body references a dialect-gated rule outside an `alt`
+    /// branch — the gate cannot project the reference out (§5.4 row 6:
+    /// a sequence cannot simply lose a mandatory element).
+    DialectInactive {
+        /// The referencing rule.
+        rule: String,
+        /// The gated (inactive) rule's name.
+        inactive: String,
+    },
+    /// Every `alt` alternative is dialect-gated inactive — the choice
+    /// has nothing left to choose under this selection.
+    DialectAltEmpty {
+        /// The rule owning the alternatives.
+        rule: String,
+    },
+    /// The start rule's dialect is not active — the selected program
+    /// has no entry point.
+    DialectStartInactive {
+        /// The start rule's name.
+        rule: String,
+    },
     /// The kind space exhausted `u16` (more than 65 536 kinds).
     KindSpaceExhausted,
 }
@@ -213,6 +240,27 @@ impl std::fmt::Display for LowerError {
             }
             Self::PrattNoAtoms { rule } => {
                 write!(f, "pratt rule `{rule}` has no atom alternative")
+            }
+            Self::UnknownDialect { dialect } => {
+                write!(f, "active dialect `{dialect}` is not declared (dialects=…)")
+            }
+            Self::DialectInactive { rule, inactive } => {
+                write!(
+                    f,
+                    "rule `{rule}` references dialect-gated rule `{inactive}`, inactive under this selection (only `alt` branches may gate out)"
+                )
+            }
+            Self::DialectAltEmpty { rule } => {
+                write!(
+                    f,
+                    "rule `{rule}`: every alternative is dialect-gated inactive under this selection"
+                )
+            }
+            Self::DialectStartInactive { rule } => {
+                write!(
+                    f,
+                    "start rule `{rule}` is dialect-gated inactive under this selection"
+                )
             }
             Self::KindSpaceExhausted => write!(f, "kind space exhausted (u16)"),
         }
@@ -264,22 +312,80 @@ pub struct Lowered {
 // Entry point
 // ---------------------------------------------------------------------------
 
-/// Lower a canonical grammar into descent descriptors.
+/// Lower a canonical grammar into descent descriptors with every
+/// dialect active (the §5.4 row 6 default-inference column: a single
+/// dialect, every rule applies — unselected grammars behave exactly as
+/// before the dialect gates existed).
 ///
 /// # Errors
 /// [`LowerError`] for every canonical form v0 cannot express — cycles
 /// among transparent rules, lookahead predicates, bounded repetitions,
 /// LL(1)-conflicting alternatives, malformed pratt shapes.
 pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
+    lower_with_selection(grammar, None)
+}
+
+/// Lower a canonical grammar under a dialect selection (roadmap §5.4
+/// row 6's `@dialect` gates): `active` names the dialects whose gated
+/// rules stay in the descriptor program. Ungated rules are always
+/// active; a gated rule whose dialect is not selected is projected out
+/// — its kind slot empties, and references from active rules drop the
+/// enclosing `alt` branch or refuse the lowering
+/// ([`LowerError::DialectInactive`]). Unknown active names are refused
+/// ([`LowerError::UnknownDialect`]), so a typo cannot silently narrow
+/// the program.
+///
+/// The selection is the funnel both backends share: the descriptor
+/// program the interpreter runs and the codegen emitter consumes are
+/// the same selected program, so an emitted crate parses exactly what
+/// the selection admits.
+///
+/// # Errors
+/// [`lower`]'s refusals plus the selection ones —
+/// [`LowerError::UnknownDialect`], [`LowerError::DialectInactive`],
+/// [`LowerError::DialectAltEmpty`], [`LowerError::DialectStartInactive`].
+pub fn lower_selected(grammar: &Grammar, active: &[String]) -> Result<Lowered, LowerError> {
+    lower_with_selection(grammar, Some(active))
+}
+
+fn lower_with_selection(
+    grammar: &Grammar,
+    selection: Option<&[String]>,
+) -> Result<Lowered, LowerError> {
     grammar
         .validate()
         .map_err(|error| LowerError::Ir(error.to_string()))?;
     let first = FirstSets::compute(grammar);
     let follow = FollowSets::compute(grammar, &first);
 
+    // The dialect selection (§5.4 row 6): rule ids projected out of the
+    // descriptor program. Empty under `lower()` — no gating in effect.
+    let excluded: std::collections::HashSet<u32> = match selection {
+        None => std::collections::HashSet::new(),
+        Some(active) => {
+            for name in active {
+                if !grammar.dialects.iter().any(|declared| declared == name) {
+                    return Err(LowerError::UnknownDialect {
+                        dialect: name.clone(),
+                    });
+                }
+            }
+            grammar
+                .rules
+                .iter()
+                .filter(|rule| {
+                    rule.dialect
+                        .as_ref()
+                        .is_some_and(|gate| !active.contains(gate))
+                })
+                .map(|rule| rule.id.0)
+                .collect()
+        }
+    };
+
     // Kind assignment: node rules, node tokens, plain tokens, trivia —
     // each pass in declaration order; the unmatched sentinel last.
-    let kinds = assign_kinds(grammar)?;
+    let kinds = assign_kinds(grammar, &excluded)?;
     let (kind_of_rule, kind_of_token, bad_kind, trivia_kind) =
         (kinds.of_rule, kinds.of_token, kinds.bad, kinds.trivia);
 
@@ -287,7 +393,7 @@ pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
     check_transparent_acyclic(grammar)?;
 
     // Pratt tables first: node rules reference them by table id.
-    let (exprs, pratt_table_of_rule) = build_pratt_tables(grammar, &kind_of_token)?;
+    let (exprs, pratt_table_of_rule) = build_pratt_tables(grammar, &kind_of_token, &excluded)?;
 
     // Node rules become the dense RuleDesc table, bodies lowered below.
     let table = build_rule_table(
@@ -296,10 +402,12 @@ pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
         &kind_of_token,
         &kind_of_rule,
         &pratt_table_of_rule,
+        &excluded,
     )?;
     let (mut rules, desc_index_of_rule) = (table.rules, table.index_of_rule);
     for rule in &grammar.rules {
-        if !rule.node || pratt_table_of_rule.contains_key(&rule.id) {
+        if !rule.node || excluded.contains(&rule.id.0) || pratt_table_of_rule.contains_key(&rule.id)
+        {
             continue;
         }
         let mut ctx = Ctx {
@@ -307,6 +415,7 @@ pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
             first: &first,
             kind_of_token: &kind_of_token,
             desc_index_of_rule: &desc_index_of_rule,
+            excluded: &excluded,
             current: rule.id,
         };
         let pat = pat_of(&mut ctx, &rule.body)?;
@@ -317,12 +426,19 @@ pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
     // The start pattern: the start rule (delegated when it is a node
     // rule, inlined when transparent) followed by the document sweep —
     // every unplaced token becomes an ERROR node, which is what keeps
-    // arbitrary input byte-faithful.
+    // arbitrary input byte-faithful. A selection cannot drop the entry
+    // point: a start rule gated to an inactive dialect refuses.
+    if excluded.contains(&grammar.start.0) {
+        return Err(LowerError::DialectStartInactive {
+            rule: grammar.rule_name(grammar.start).to_owned(),
+        });
+    }
     let mut ctx = Ctx {
         grammar,
         first: &first,
         kind_of_token: &kind_of_token,
         desc_index_of_rule: &desc_index_of_rule,
+        excluded: &excluded,
         current: grammar.start,
     };
     let start_pat = if let Some(index) = desc_index_of_rule[grammar.start.0 as usize] {
@@ -339,11 +455,12 @@ pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
 
     // §5.4 row 5: the `cold="true"` annotation rides the node-rule
     // declaration order — exactly `desc.rules`' order (build_rule_table
-    // keeps node rules, skipping transparent ones).
+    // keeps node rules, skipping transparent ones and, under a §5.4
+    // row 6 selection, dialect-gated inactive ones).
     let cold_of_rule = grammar
         .rules
         .iter()
-        .filter(|rule| rule.node)
+        .filter(|rule| rule.node && !excluded.contains(&rule.id.0))
         .map(|rule| rule.cold)
         .collect();
 
@@ -395,8 +512,13 @@ struct Kinds {
 
 /// The dense kind space: `node="true"` rules in declaration order, then
 /// `node="true"` tokens, then plain tokens, then trivia; the
-/// unmatched-character sentinel lands last.
-fn assign_kinds(grammar: &Grammar) -> Result<Kinds, LowerError> {
+/// unmatched-character sentinel lands last. Under a §5.4 row 6
+/// selection, dialect-gated inactive rules take no kind (their slot
+/// stays `None` — the rule does not exist in the selected program).
+fn assign_kinds(
+    grammar: &Grammar,
+    excluded: &std::collections::HashSet<u32>,
+) -> Result<Kinds, LowerError> {
     let mut kind_of_rule: Vec<Option<u16>> = vec![None; grammar.rules.len()];
     let mut kind_of_token: Vec<Option<u16>> = vec![None; grammar.tokens.len()];
     let mut next: u16 = 0;
@@ -407,7 +529,7 @@ fn assign_kinds(grammar: &Grammar) -> Result<Kinds, LowerError> {
         Ok(())
     };
     for (idx, rule) in grammar.rules.iter().enumerate() {
-        if rule.node {
+        if rule.node && !excluded.contains(&rule.id.0) {
             bump(&mut kind_of_rule[idx], &mut next)?;
         }
     }
@@ -445,14 +567,21 @@ fn assign_kinds(grammar: &Grammar) -> Result<Kinds, LowerError> {
 }
 
 /// The pratt tables (one per hinted rule) plus the rule → table-id map.
+/// Under a §5.4 row 6 selection, dialect-gated inactive rules get no
+/// table (their `Pat::Expr` can never appear — references refuse
+/// first).
 fn build_pratt_tables(
     grammar: &Grammar,
     kind_of_token: &[u16],
+    excluded: &std::collections::HashSet<u32>,
 ) -> Result<(Vec<PrattDesc>, HashMap<RuleId, u16>), LowerError> {
     let mut exprs: Vec<PrattDesc> = Vec::new();
     let mut pratt_table_of_rule: HashMap<RuleId, u16> = HashMap::new();
     for rule in &grammar.rules {
         let Some(hint) = rule.pratt else { continue };
+        if excluded.contains(&rule.id.0) {
+            continue;
+        }
         if !rule.node {
             return Err(LowerError::TransparentPratt {
                 rule: grammar.rule_name(rule.id).to_owned(),
@@ -476,18 +605,21 @@ struct RuleTable {
 }
 
 /// Build the descriptor table: one entry per node rule, bodies patched
-/// after every index exists.
+/// after every index exists. Under a §5.4 row 6 selection,
+/// dialect-gated inactive rules take no entry (their index stays
+/// `None`; references refuse or drop first).
 fn build_rule_table(
     grammar: &Grammar,
     follow: &FollowSets,
     kind_of_token: &[u16],
     kind_of_rule: &[Option<u16>],
     pratt_table_of_rule: &HashMap<RuleId, u16>,
+    excluded: &std::collections::HashSet<u32>,
 ) -> Result<RuleTable, LowerError> {
     let mut desc_index_of_rule: Vec<Option<u16>> = vec![None; grammar.rules.len()];
     let mut rules: Vec<RuleDesc> = Vec::new();
     for rule in &grammar.rules {
-        if !rule.node {
+        if !rule.node || excluded.contains(&rule.id.0) {
             continue;
         }
         let index = u16::try_from(rules.len()).map_err(|_| LowerError::KindSpaceExhausted)?;
@@ -515,6 +647,13 @@ fn build_rule_table(
             // (the emitted crate exports the annotated kinds in
             // `FRAGILE_RULE_KINDS` for its hosts).
             fragile: rule.fragile,
+            // The declared lookahead margin (§5.4 row 3 / §5.3's
+            // incremental block): §7.7's recorded-lookahead predicate
+            // consults the extent (the emitted crate exports the
+            // annotated `(kind, extent)` pairs in `RULE_MARGINS` for
+            // its hosts). None keeps the §5.4 default-inference
+            // column's lezer default at the host.
+            margin: rule.margin,
             mode_hook: None,
         });
     }
@@ -615,16 +754,19 @@ fn sync_set(follow: &FollowSets, kind_of_token: &[u16], rule: &gir_ir::Rule) -> 
 // ---------------------------------------------------------------------------
 
 /// The lowering context: what a recursive body needs to name its parts.
-struct Ctx<'g> {
+struct Ctx<'g, 'e> {
     grammar: &'g Grammar,
     first: &'g FirstSets,
     kind_of_token: &'g [u16],
     desc_index_of_rule: &'g [Option<u16>],
+    /// The §5.4 row 6 selection: rule ids projected out of the program
+    /// (empty under `lower()` — no gating in effect).
+    excluded: &'e std::collections::HashSet<u32>,
     /// The rule whose body is being lowered (error attribution).
     current: RuleId,
 }
 
-impl Ctx<'_> {
+impl Ctx<'_, '_> {
     /// The current rule's display name.
     fn name(&self) -> String {
         self.grammar.rule_name(self.current).to_owned()
@@ -654,7 +796,7 @@ impl Ctx<'_> {
 }
 
 /// Lower one IR element into a descriptor pattern.
-fn pat_of(ctx: &mut Ctx<'_>, element: &Element) -> Result<Pat, LowerError> {
+fn pat_of(ctx: &mut Ctx<'_, '_>, element: &Element) -> Result<Pat, LowerError> {
     match element {
         Element::Token(id) => {
             let kind = ctx.kind_of_token[usize::from(id.0)];
@@ -666,6 +808,15 @@ fn pat_of(ctx: &mut Ctx<'_>, element: &Element) -> Result<Pat, LowerError> {
             }
         }
         Element::Rule(id) => {
+            // A §5.4 row 6 selection refuses gated-out references
+            // outside an `alt` branch — a sequence cannot simply lose a
+            // mandatory element (the alt arm drops branches instead).
+            if ctx.excluded.contains(&id.0) {
+                return Err(LowerError::DialectInactive {
+                    rule: ctx.name(),
+                    inactive: ctx.grammar.rule_name(*id).to_owned(),
+                });
+            }
             // Node rules (pratt or plain) delegate; the engine emits the
             // rule's own node. Transparent rules were proven acyclic —
             // inline.
@@ -686,7 +837,27 @@ fn pat_of(ctx: &mut Ctx<'_>, element: &Element) -> Result<Pat, LowerError> {
             }
             Ok(Pat::Seq(pats))
         }
-        Element::Alt(branches) => alt_pat(ctx, branches),
+        Element::Alt(branches) => {
+            // The §5.4 row 6 gates project out at the branch level: an
+            // alternative whose rule is dialect-gated inactive vanishes
+            // under this selection (the dialect's shape of the choice).
+            // Deeper references keep the strict refusal — only a direct
+            // rule reference at branch top level drops.
+            let mut kept: Vec<&Element> = Vec::with_capacity(branches.len());
+            for branch in branches {
+                if let Element::Rule(id) = branch {
+                    if ctx.excluded.contains(&id.0) {
+                        continue;
+                    }
+                }
+                kept.push(branch);
+            }
+            if kept.is_empty() {
+                return Err(LowerError::DialectAltEmpty { rule: ctx.name() });
+            }
+            let kept: Vec<Element> = kept.into_iter().cloned().collect();
+            alt_pat(ctx, &kept)
+        }
         Element::Opt(inner) => Ok(Pat::Opt(Box::new(guarded(ctx, inner)?))),
         Element::Rep { inner, min, max } => rep_pat(ctx, *min, *max, inner),
         Element::And(_) | Element::Not(_) => {
@@ -699,7 +870,7 @@ fn pat_of(ctx: &mut Ctx<'_>, element: &Element) -> Result<Pat, LowerError> {
 /// is the optional form, small bare minimums expand deterministically,
 /// everything bounded above one is refused.
 fn rep_pat(
-    ctx: &mut Ctx<'_>,
+    ctx: &mut Ctx<'_, '_>,
     min: u32,
     max: Option<u32>,
     inner: &Element,
@@ -731,7 +902,7 @@ const MIN_EXPANSION_CAP: u32 = 8;
 /// LL(1) dispatch: every rule-headed branch gets a FIRST guard, token
 /// branches stay bare, overlaps are conflicts, nullable branches must
 /// be last.
-fn alt_pat(ctx: &mut Ctx<'_>, branches: &[Element]) -> Result<Pat, LowerError> {
+fn alt_pat(ctx: &mut Ctx<'_, '_>, branches: &[Element]) -> Result<Pat, LowerError> {
     let mut pats = Vec::with_capacity(branches.len());
     let mut seen_firsts: Vec<Vec<u16>> = Vec::with_capacity(branches.len());
     for (position, branch) in branches.iter().enumerate() {
@@ -778,7 +949,7 @@ fn alt_pat(ctx: &mut Ctx<'_>, branches: &[Element]) -> Result<Pat, LowerError> {
 /// `Tok` check already, and a guard on them would only bloat the
 /// descriptor): the guard keeps valid input from speculatively entering
 /// a self-recovering rule.
-fn guarded(ctx: &mut Ctx<'_>, element: &Element) -> Result<Pat, LowerError> {
+fn guarded(ctx: &mut Ctx<'_, '_>, element: &Element) -> Result<Pat, LowerError> {
     let pat = pat_of(ctx, element)?;
     if !head_reaches_rule(ctx, element) {
         return Ok(pat);
@@ -819,7 +990,7 @@ fn dispatch(mut kinds: Vec<u16>, pat: Pat) -> Pat {
 /// for FIRST-guarding): token heads never need a guard. A nullable
 /// prefix element is transparent for this purpose — the first
 /// non-nullable head decides.
-fn head_reaches_rule(ctx: &Ctx<'_>, element: &Element) -> bool {
+fn head_reaches_rule(ctx: &Ctx<'_, '_>, element: &Element) -> bool {
     match element {
         Element::Rule(_) => true,
         Element::Token(_) | Element::Not(_) => false,
