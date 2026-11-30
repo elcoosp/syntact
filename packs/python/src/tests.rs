@@ -470,3 +470,31 @@ fn steps_project_statements() {
     assert!(enters.contains(&kinds::ASSIGN));
     assert_eq!(ranges.len(), 4, "x = 1 + NEWLINE = four token ranges");
 }
+
+#[test]
+fn diag_messages_match_their_seven75_details() {
+    // Roadmap §7.5: the expected set renders "expected one of `;`, `}`,
+    // end of input" — biome's expected_token_any format. Every static
+    // message must equal the composition of its structured detail
+    // through the shared renderer (hand-written texts cannot drift),
+    // and every diagnostic index the parser emits must resolve.
+    use runtime_core::diagnostic::render_detail;
+    for (diag, detail) in crate::reference::DIAG_DETAILS.iter().enumerate() {
+        assert_eq!(
+            crate::reference::error_message(diag as u32),
+            render_detail(detail),
+            "diag {diag}"
+        );
+    }
+    for (source, _) in CORPUS {
+        let (events, _, _) = crate::reference::parse_events(source);
+        for event in &events {
+            if let runtime_core::events::Event::Error { diag } = *event {
+                assert!(
+                    crate::reference::error_detail(diag).is_some(),
+                    "diag {diag} unresolvable on {source:?}"
+                );
+            }
+        }
+    }
+}
