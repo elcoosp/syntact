@@ -3,9 +3,10 @@
 //! packages declare `ir_min`/`ir_max`; unknown annotations are errors,
 //! unknown sections are warnings (forward-compat)."*).
 //!
-//! The unknown-annotation/unknown-section half shipped with the loader
-//! (`SurfaceError::UnknownSection`/`UnknownKind`/`BadValue`); this suite
-//! pins the versioning half: the canonical IR schema version
+//! The unknown-section half shipped with the loader
+//! (`SurfaceError::UnknownSection`; unknown annotation KEYS refused via
+//! `SurfaceError::UnknownAnnotation` — see `annotation_gate.rs`), and
+//! this suite pins the versioning half: the canonical IR schema version
 //! ([`gir_ir::SCHEMA_VERSION`]) and the package's declared range — the
 //! `language` node's `ir-min=`/`ir-max=` keys.
 //!
