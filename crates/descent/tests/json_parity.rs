@@ -12,9 +12,9 @@ use descent::{
 };
 use packs_json::kinds;
 use pretty_assertions::assert_eq;
-use runtime_core::ERROR_KIND;
 use runtime_core::input::Source;
 use runtime_core::tree::{GreenChild, GreenNode};
+use runtime_core::{ERROR_KIND, MISSING_KIND};
 
 // ---------------------------------------------------------------------------
 // JSON token table + hand lexer fixture (clean feed for the engine)
@@ -330,10 +330,15 @@ fn stream_invariants_hold_on_valid_and_malformed() {
 
 #[test]
 fn malformed_inputs_error_and_stay_lossless() {
-    let cases: &[&str] = &["{\"a\": }", "[1, 2", "tru", "@#$"];
-    for source in cases {
-        let feed = lex(source);
-        let run = parse_events(&json_desc(), &feed, source);
+    // The §7.5 recovery split: a missing mandatory item (the value after
+    // `"a":`, the `]`/`}` the input ends before) becomes a zero-width
+    // MISSING marker at prev_token_end — no empty ERROR region — while
+    // placeable garbage (`tru`, `@#$` — unlexable bytes the document
+    // Recover consumes) still lands in an ERROR node. Both arms keep
+    // their `Event::Error` + site and stay byte-faithful in the tree.
+    let missing_marker_cases: &[&str] = &["{\"a\": }", "[1, 2", "["];
+    for source in missing_marker_cases {
+        let run = parse_events(&json_desc(), &lex(source), source);
         assert!(run.errors >= 1, "at least one error on {source:?}");
         assert!(
             run.events
@@ -341,6 +346,34 @@ fn malformed_inputs_error_and_stay_lossless() {
                 .any(|e| matches!(e, runtime_core::events::Event::Error { .. })),
             "error event on {source:?}"
         );
+        assert!(
+            run.tokens
+                .iter()
+                .any(|(kind, range)| *kind == MISSING_KIND && range.is_empty()),
+            "missing marker at prev_token_end on {source:?}"
+        );
+        assert!(
+            !run.events.iter().any(|e| matches!(
+                e,
+                runtime_core::events::Event::Start {
+                    kind: ERROR_KIND,
+                    ..
+                }
+            )),
+            "no empty ERROR node wraps a missing item on {source:?}"
+        );
+        // Lossless through the tree integration.
+        let tree = engine_tree(source);
+        assert_eq!(
+            tree.render(&Source::from_str_unchecked(source)),
+            *source,
+            "lossless on {source:?}"
+        );
+    }
+    let garbage_cases: &[&str] = &["tru", "@#$"];
+    for source in garbage_cases {
+        let run = parse_events(&json_desc(), &lex(source), source);
+        assert!(run.errors >= 1, "at least one error on {source:?}");
         let enters: Vec<u16> = run
             .events
             .iter()
@@ -350,7 +383,6 @@ fn malformed_inputs_error_and_stay_lossless() {
             })
             .collect();
         assert!(enters.contains(&ERROR_KIND), "error node on {source:?}");
-        // Lossless through the tree integration.
         let tree = engine_tree(source);
         assert_eq!(
             tree.render(&Source::from_str_unchecked(source)),
