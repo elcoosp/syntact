@@ -102,6 +102,12 @@ mod recipe_query_pairs {
         "/../../docs/cookbook/recipes/query_pairs.rs"
     ));
 }
+mod recipe_downstream_query {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/cookbook/recipes/downstream_query.rs"
+    ));
+}
 mod recipe_recovery_plan {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
