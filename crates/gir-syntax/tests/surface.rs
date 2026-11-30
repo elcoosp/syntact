@@ -3,8 +3,8 @@
 
 use gir_ir::{Element, RuleId};
 use gir_syntax::{
-    ByteSpan, GirDoc, ItemSurf, Marker, RuleKindSurf, SurfaceError, TokenKindSurf, load,
-    load_grammar, render,
+    ByteSpan, GirDoc, ItemSurf, Marker, RuleKindSurf, SurfaceError, SurfaceWarning, TokenKindSurf,
+    load, load_grammar, render,
 };
 
 /// The canonical JSON surface fixture (valid KDL, full feature use).
@@ -296,12 +296,12 @@ fn errors_carry_spans() {
     assert_eq!(name, "nothing");
     assert_eq!(span.slice(text), "nothing");
 
-    // Unknown section: span points at the node.
+    // Unknown section: span points at the node, recorded as a warning
+    // (roadmap §5.1 principle 5's forward-compat contract) — the load
+    // succeeds and the section is skipped, never refused.
     let text = "language \"x\"\nfoo \"bar\"\n";
-    let err = load(text).expect_err("unknown section");
-    let SurfaceError::UnknownSection { name, span } = err else {
-        panic!("expected UnknownSection, got {err:?}");
-    };
+    let doc = load(text).expect("unknown section warns and skips");
+    let SurfaceWarning::UnknownSection { name, span } = &doc.warnings[0];
     assert_eq!(name, "foo");
     assert_eq!(span.slice(text), "foo \"bar\"");
 
@@ -369,6 +369,7 @@ fn hand_built_doc_renders_and_reloads() {
         },
         tokens: vec![],
         rules: vec![],
+        warnings: vec![],
     };
     let text = render(&doc);
     assert_eq!(text, "language \"hand\"\n");
