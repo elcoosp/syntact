@@ -35,7 +35,10 @@
 //! add a workspace member for ~150 lines and force a dependency edge that
 //! every pack must already pay (runtime-core) to re-point.
 
+pub mod red;
 pub mod visit;
+
+pub use red::RedNode;
 
 use std::ops::Range;
 use std::sync::Arc;
