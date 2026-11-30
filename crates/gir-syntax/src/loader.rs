@@ -129,6 +129,7 @@ impl<'t> Loader<'t> {
             version: String::new(),
             extensions: Vec::new(),
             unicode: false,
+            dialects: Vec::new(),
             span,
         };
         if let Some(version) = prop(node, "version") {
@@ -139,6 +140,24 @@ impl<'t> Loader<'t> {
         }
         if let Some(unicode) = prop(node, "unicode") {
             meta.unicode = as_bool(unicode)?;
+        }
+        // Declared dialect names (roadmap §5.2's manifest / §5.4 row
+        // 6): one comma-separated string entry, split on `,`. Empty
+        // names are shape errors — the declared set is what rule gates
+        // validate against.
+        if let Some(entry) = prop(node, "dialects") {
+            let span = ByteSpan::from(entry.span());
+            let text = as_string(entry)?;
+            for name in text.split(',') {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err(SurfaceError::BadValue {
+                        expected: "a comma-separated dialect list (no empty names)",
+                        span,
+                    });
+                }
+                meta.dialects.push(name.to_owned());
+            }
         }
         Ok(meta)
     }
@@ -264,6 +283,8 @@ impl<'t> Loader<'t> {
             insert: Self::token_list(node, "insert")?,
             cold: flag(node, "cold")?,
             fragile: flag(node, "fragile")?,
+            margin: Self::margin(node)?,
+            dialect: Self::dialect(node)?,
             pratt: None,
             span,
             name_span,
@@ -300,6 +321,51 @@ impl<'t> Loader<'t> {
             names.push(name.to_owned());
         }
         Ok(names)
+    }
+
+    /// A declared lookahead margin (`margin=25`, roadmap §5.4 row 3 /
+    /// §5.3's incremental block `margin = 25`): one non-negative byte
+    /// count — the recorded lookahead extent §7.7's reuse predicate
+    /// consumes. A non-integer or out-of-range value is a shape error
+    /// here (no silent default); the un-annotated rule keeps `None`,
+    /// and the §5.4 default-inference column's lezer default applies
+    /// at the host.
+    fn margin(node: &KdlNode) -> Result<Option<u32>, SurfaceError> {
+        let Some(entry) = prop(node, "margin") else {
+            return Ok(None);
+        };
+        let span = ByteSpan::from(entry.span());
+        let KdlValue::Integer(value) = entry.value() else {
+            return Err(SurfaceError::BadValue {
+                expected: "a non-negative lookahead margin (an integer byte count)",
+                span,
+            });
+        };
+        let margin = u32::try_from(*value).map_err(|_| SurfaceError::BadValue {
+            expected: "a non-negative lookahead margin (0..=4294967295)",
+            span,
+        })?;
+        Ok(Some(margin))
+    }
+
+    /// A rule's dialect gate (`dialect="lts"`, roadmap §5.4 row 6):
+    /// one string name — the rule is active only when its dialect is
+    /// selected. The name must reference a declared dialect; that
+    /// reference-level check lands in the IR lowering (which knows the
+    /// declared set with the rule's span).
+    fn dialect(node: &KdlNode) -> Result<Option<String>, SurfaceError> {
+        let Some(entry) = prop(node, "dialect") else {
+            return Ok(None);
+        };
+        let span = ByteSpan::from(entry.span());
+        let text = as_string(entry)?;
+        if text.trim().is_empty() {
+            return Err(SurfaceError::BadValue {
+                expected: "a declared dialect name (no empty gate)",
+                span,
+            });
+        }
+        Ok(Some(text.to_owned()))
     }
 
     fn alt_body(&mut self, node: &KdlNode) -> Result<RuleKindSurf, SurfaceError> {
