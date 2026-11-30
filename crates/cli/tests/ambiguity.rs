@@ -56,6 +56,68 @@ fn unannotated_ambiguity_fails_the_conflicts_gate() {
     let _ = std::fs::remove_file(grammar);
 }
 
+/// The §6.2 heatmap fixture: two conflict regions behind an LL(1)-clean
+/// dispatch, both accepted as island candidates so `conflicts` gates OK
+/// and the corpus profile rides along.
+const HEATMAP_GIR: &str = r#"
+language "heat" version="1.0.0"
+
+tokens {
+    a kind=lit "a"
+    b kind=lit "b"
+}
+
+grammar {
+    document kind=alt region_a region_b
+    region_a kind=alt p q allow-ambiguous="true"
+    region_b kind=alt u v allow-ambiguous="true"
+    p kind=seq a
+    q kind=seq a
+    u kind=seq b
+    v kind=seq b
+}
+"#;
+
+#[test]
+fn conflicts_profiles_a_corpus_into_the_heatmap() {
+    let grammar = temp_file("heat_grammar.gir", HEATMAP_GIR);
+    let document = temp_file("heat_doc_a.heat", "a");
+
+    assert_eq!(
+        cli::run([
+            "conflicts",
+            grammar.to_str().expect("path"),
+            document.to_str().expect("path"),
+        ])
+        .expect("runs"),
+        cli::OK,
+        "the corpus profile rides the same conflicts gate (island candidates)"
+    );
+
+    let _ = std::fs::remove_file(grammar);
+    let _ = std::fs::remove_file(document);
+}
+
+#[test]
+fn conflicts_with_a_corpus_keeps_the_error_grade_verdict() {
+    let grammar = temp_file("heat_plain.gir", AMBIGUOUS_GIR);
+    let document = temp_file("heat_plain_doc.heat", "a");
+
+    assert_eq!(
+        cli::run([
+            "conflicts",
+            grammar.to_str().expect("path"),
+            document.to_str().expect("path"),
+        ])
+        .expect("runs"),
+        cli::FAIL,
+        "the corpus profile never softens the error-grade verdict"
+    );
+
+    let _ = std::fs::remove_file(grammar);
+    let _ = std::fs::remove_file(document);
+}
+
 #[test]
 fn annotated_ambiguity_is_accepted_as_an_island_candidate() {
     let grammar = temp_file("amb_island.gir", ANNOTATED_GIR);
