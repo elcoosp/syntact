@@ -80,6 +80,8 @@ pub(super) fn convert(module: &Module) -> (GirDoc, ImportReport) {
                 extensions: Vec::new(),
                 unicode: false,
                 dialects: Vec::new(),
+                ir_min: None,
+                ir_max: None,
                 span: ByteSpan::empty(0),
             },
             tokens: Vec::new(),
