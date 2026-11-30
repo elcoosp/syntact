@@ -42,6 +42,10 @@ salsa.workspace = true
 structural-index.workspace = true
 
 [[bench]]
+name = "diag_expected"
+harness = false
+
+[[bench]]
 name = "json"
 harness = false
 
