@@ -117,6 +117,13 @@ fn render_rule(rule: &crate::doc::RuleDecl, out: &mut String) {
     if rule.allow_ambiguous {
         out.push_str(" allow-ambiguous=\"true\"");
     }
+    if !rule.sync.is_empty() {
+        out.push_str(" sync=");
+        out.push_str(&quote(&rule.sync.join(",")));
+    }
+    if rule.cold {
+        out.push_str(" cold=\"true\"");
+    }
     if let Some(pratt) = rule.pratt {
         out.push_str(" lbp=");
         out.push_str(&pratt.left_bp.to_string());
