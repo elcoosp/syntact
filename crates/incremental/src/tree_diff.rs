@@ -54,6 +54,25 @@
 //! tree, where deleted bytes leave nothing to invalidate. Purity: equal
 //! sources always produce an empty report; differing sources always
 //! produce at least one range.
+//!
+//! # The §7.6 change marks (the marked drive)
+//!
+//! [`diff_trees_marked`] is the same walk over trees whose
+//! [`GreenNode::has_changes`] bits were maintained bottom-up by
+//! [`runtime_core::tree::TreeBuilder::with_changed_ranges`] — the §7.6
+//! "`has_changes` bit maintained bottom-up — exactly the fields
+//! tree-sitter's changed-range diff and reuse checks consume"
+//! contract. Both trees must carry the marks for the SAME edit (the
+//! old tree: the edit's original byte range in old coordinates; the
+//! new tree: the engine's changed ranges in new coordinates). Under
+//! that contract a pair whose BOTH bits are false has every leaf
+//! untouched by the edit — byte-identical sources around the edit and
+//! identical lexer context (the engine's re-lex damage is exactly the
+//! marked region) — so the pair classifies as [`SubtreeVerdict::Matches`]
+//! WITHOUT descending: the O(changed) pruning tree-sitter's
+//! `get_changed_ranges` rides on. The equivalence gate
+//! (`tests/change_marks.rs`) pins marked ⊆ full plus exact equality on
+//! drift-free edits, so a wrongly pruned pair would fail loudly.
 
 use std::ops::ControlFlow;
 use std::ops::Range;
@@ -180,16 +199,69 @@ pub fn diff_trees(
     new_source: &str,
     visitor: &mut dyn DiffVisitor,
 ) -> ControlFlow<()> {
-    compare(
-        old_tree,
-        0..old_tree.text_len,
+    drive_diff(old_tree, old_source, new_tree, new_source, visitor, false).0
+}
+
+/// [`diff_trees`] trusting the §7.6 change marks: a pair whose BOTH
+/// [`GreenNode::has_changes`] bits are false classifies as
+/// [`SubtreeVerdict::Matches`] without descending (see the module
+/// contract). Both trees must have been built through
+/// [`runtime_core::tree::TreeBuilder::with_changed_ranges`] for the
+/// same edit — the old tree with the edit's original range, the new
+/// tree with the engine's changed ranges — and the two sources must be
+/// byte-identical outside the marked regions (the edit-application
+/// invariant: applying an edit leaves every unedited byte in place, so
+/// both-false bits mean untouched, byte-identical content). Under
+/// inputs outside that invariant the marked walk's report is
+/// undefined — the equivalence gate (`tests/change_marks.rs`) pins
+/// marked ⊆ full plus exact equality on drift-free edits.
+///
+/// Returns [`ControlFlow::Break`] when the visitor broke the walk, and
+/// [`ControlFlow::Continue`] when every aligned pair was visited.
+pub fn diff_trees_marked(
+    old_tree: &Arc<GreenNode>,
+    old_source: &str,
+    new_tree: &Arc<GreenNode>,
+    new_source: &str,
+    visitor: &mut dyn DiffVisitor,
+) -> ControlFlow<()> {
+    drive_diff(old_tree, old_source, new_tree, new_source, visitor, true).0
+}
+
+/// The walk's shared context: both sources (token texts), the visitor,
+/// and whether the §7.6 pruning is on. Bundled so the recursive walk
+/// carries one parameter instead of six.
+struct Walk<'v> {
+    old_source: &'v str,
+    new_source: &'v str,
+    visitor: &'v mut dyn DiffVisitor,
+    /// The §7.6 pruning: pairs with both `has_changes` bits false match
+    /// without descending.
+    marked: bool,
+}
+
+/// The shared drive: `marked` selects the §7.6 pruning.
+fn drive_diff(
+    old_tree: &Arc<GreenNode>,
+    old_source: &str,
+    new_tree: &Arc<GreenNode>,
+    new_source: &str,
+    visitor: &mut dyn DiffVisitor,
+    marked: bool,
+) -> (ControlFlow<()>, bool) {
+    let mut walk = Walk {
         old_source,
-        new_tree,
-        0..new_tree.text_len,
         new_source,
         visitor,
+        marked,
+    };
+    compare(
+        &mut walk,
+        old_tree,
+        0..old_tree.text_len,
+        new_tree,
+        0..new_tree.text_len,
     )
-    .0
 }
 
 /// The [`RangeCollector`] convenience over [`diff_trees`]: the coalesced
@@ -225,29 +297,43 @@ pub fn changed_tree_ranges(
 /// Compare one subtree pair. Returns the visitor's flow (a break
 /// propagates untouched) and whether the pair is fully identical.
 fn compare(
+    walk: &mut Walk<'_>,
     old: &GreenNode,
     old_span: Range<u32>,
-    old_source: &str,
     new: &GreenNode,
     new_span: Range<u32>,
-    new_source: &str,
-    visitor: &mut dyn DiffVisitor,
 ) -> (ControlFlow<()>, bool) {
     // Header refusal: kind or error-flag disagreement. The error flag
     // rides diagnostics, so a diagnostic that appears or clears is a
     // change even when the bytes are identical.
     if old.kind != new.kind || old.has_error != new.has_error {
-        let flow = visitor.subtree(SubtreeVerdict::Differs, old_span, new_span);
+        let flow = walk
+            .visitor
+            .subtree(SubtreeVerdict::Differs, old_span, new_span);
         return (flow, false);
     }
+    // The §7.6 pruning: both sides' bits false ⇒ every leaf inside is
+    // untouched by the edit (byte-identical sources, identical lexer
+    // context) ⇒ the pair matches without descending. The width check
+    // keeps the spans the rest of the walk derives consistent.
+    if walk.marked && !old.has_changes && !new.has_changes && old.text_len == new.text_len {
+        let flow = walk
+            .visitor
+            .subtree(SubtreeVerdict::Matches, old_span, new_span);
+        return (flow, true);
+    }
     if old.children.is_empty() && new.children.is_empty() {
-        let flow = visitor.subtree(SubtreeVerdict::Matches, old_span, new_span);
+        let flow = walk
+            .visitor
+            .subtree(SubtreeVerdict::Matches, old_span, new_span);
         return (flow, true);
     }
     // Headers agree — descend; the children's events tell the story.
     let old_start = old_span.start;
     let new_start = new_span.start;
-    let flow = visitor.subtree(SubtreeVerdict::MayDiffer, old_span, new_span);
+    let flow = walk
+        .visitor
+        .subtree(SubtreeVerdict::MayDiffer, old_span, new_span);
     if flow.is_break() {
         return (flow, false);
     }
@@ -260,13 +346,11 @@ fn compare(
             let olen = o.text_len();
             let nlen = n.text_len();
             let (flow, same) = compare_pair(
+                walk,
                 o,
                 old_cursor..old_cursor.saturating_add(olen),
-                old_source,
                 n,
                 new_cursor..new_cursor.saturating_add(nlen),
-                new_source,
-                visitor,
             );
             if flow.is_break() {
                 return (flow, false);
@@ -290,13 +374,11 @@ fn compare(
     let mut prefix_stopped = false;
     while p < min {
         let (flow, same) = compare_pair(
+            walk,
             &old.children[p],
             old_bounds[p]..old_bounds[p + 1],
-            old_source,
             &new.children[p],
             new_bounds[p]..new_bounds[p + 1],
-            new_source,
-            visitor,
         );
         if flow.is_break() {
             return (flow, false);
@@ -317,13 +399,11 @@ fn compare(
             break;
         }
         let (flow, same) = compare_pair(
+            walk,
             &old.children[oi],
             old_bounds[oi]..old_bounds[oi + 1],
-            old_source,
             &new.children[ni],
             new_bounds[ni]..new_bounds[ni + 1],
-            new_source,
-            visitor,
         );
         if flow.is_break() {
             return (flow, false);
@@ -353,7 +433,9 @@ fn compare(
     if old_mid_start < old_mid_end || new_mid_start < new_mid_end {
         let old_mid = old_bounds[old_mid_start]..old_bounds[old_mid_end];
         let new_mid = new_bounds[new_mid_start]..new_bounds[new_mid_end];
-        let flow = visitor.subtree(SubtreeVerdict::Differs, old_mid, new_mid);
+        let flow = walk
+            .visitor
+            .subtree(SubtreeVerdict::Differs, old_mid, new_mid);
         if flow.is_break() {
             return (flow, false);
         }
@@ -364,18 +446,14 @@ fn compare(
 
 /// Compare one child pair (node/node, token/token, or mixed).
 fn compare_pair(
+    walk: &mut Walk<'_>,
     old: &GreenChild,
     old_span: Range<u32>,
-    old_source: &str,
     new: &GreenChild,
     new_span: Range<u32>,
-    new_source: &str,
-    visitor: &mut dyn DiffVisitor,
 ) -> (ControlFlow<()>, bool) {
     match (old, new) {
-        (GreenChild::Node(o), GreenChild::Node(n)) => {
-            compare(o, old_span, old_source, n, new_span, new_source, visitor)
-        }
+        (GreenChild::Node(o), GreenChild::Node(n)) => compare(walk, o, old_span, n, new_span),
         (GreenChild::Token { kind: old_kind, .. }, GreenChild::Token { kind: new_kind, .. }) => {
             // Tokens compare by kind and text over each side's own
             // source; the spans are derived from the walk's running
@@ -383,18 +461,20 @@ fn compare_pair(
             // contract), so a shared subtree compares correctly at every
             // occurrence.
             let same = old_kind == new_kind
-                && token_text(old_source, &old_span) == token_text(new_source, &new_span);
+                && token_text(walk.old_source, &old_span) == token_text(walk.new_source, &new_span);
             let verdict = if same {
                 SubtreeVerdict::Matches
             } else {
                 SubtreeVerdict::Differs
             };
-            let flow = visitor.subtree(verdict, old_span, new_span);
+            let flow = walk.visitor.subtree(verdict, old_span, new_span);
             (flow, same)
         }
         // A node aligned against a token: no common structure to descend.
         _ => {
-            let flow = visitor.subtree(SubtreeVerdict::Differs, old_span, new_span);
+            let flow = walk
+                .visitor
+                .subtree(SubtreeVerdict::Differs, old_span, new_span);
             (flow, false)
         }
     }
@@ -431,6 +511,8 @@ mod tree_diff_tests {
     fn node(kind: u16, children: Vec<GreenChild>) -> Arc<GreenNode> {
         let text_len = children.iter().map(GreenChild::text_len).sum();
         Arc::new(GreenNode {
+            error_cost: 0,
+            has_changes: false,
             parse_state: runtime_core::tree::PARSE_STATE_NONE,
             kind,
             text_len,
