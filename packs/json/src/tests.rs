@@ -246,3 +246,60 @@ fn output_packing_helper_shape() {
     let steps: Vec<Step> = output.steps().collect();
     assert_eq!(steps, vec![Step::Enter { kind: 0 }, Step::Exit]);
 }
+
+#[test]
+fn diag_messages_match_their_seven75_details() {
+    // Roadmap §7.5: the expected set renders "expected one of `;`, `}`,
+    // end of input" — biome's expected_token_any format. Every static
+    // message must equal the composition of its structured detail
+    // through the shared renderer (hand-written texts cannot drift).
+    for (diag, detail) in reference::DIAG_DETAILS.iter().enumerate() {
+        assert_eq!(
+            error_message(diag as u32),
+            runtime_core::diagnostic::render_detail(detail),
+            "diag {diag}"
+        );
+    }
+    // Every diagnostic index the parser emits resolves.
+    let (events, _, _) = parse_events(r#"{"a" 1}"#);
+    for event in &events {
+        if let runtime_core::events::Event::Error { diag } = *event {
+            assert!(reference::error_detail(diag).is_some(), "diag {diag}");
+        }
+    }
+}
+
+#[test]
+fn missing_colon_carries_the_expected_set() {
+    // The pair site: `"a" 1` — `:` expected, the offending token rides
+    // the ERROR region, and the structured detail names the expectation.
+    let (events, _, _) = parse_events(r#"{"a" 1}"#);
+    let diags: Vec<u32> = events
+        .iter()
+        .filter_map(|event| match *event {
+            runtime_core::events::Event::Error { diag } => Some(diag),
+            _ => None,
+        })
+        .collect();
+    // The full recovery sequence: `:` missing, then the value after it
+    // (the closer `}` is no value), then the object ending before `}`.
+    assert_eq!(
+        diags,
+        vec![
+            reference::DIAG_EXPECT_COLON,
+            reference::DIAG_EXPECT_VALUE,
+            reference::DIAG_OBJECT_EOF,
+        ]
+    );
+    let detail = reference::error_detail(reference::DIAG_EXPECT_COLON).expect("present");
+    assert_eq!(
+        detail.provenance,
+        runtime_core::diagnostic::RepairProvenance::SyncResync
+    );
+    assert_eq!(detail.severity, runtime_core::diagnostic::Severity::Error);
+    assert!(detail.at_eof);
+    assert_eq!(
+        runtime_core::diagnostic::render_expected(detail.expected, detail.at_eof),
+        "expected one of `:`, end of input"
+    );
+}
