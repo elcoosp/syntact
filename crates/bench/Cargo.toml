@@ -138,6 +138,14 @@ name = "declared_sync"
 harness = false
 
 [[bench]]
+name = "declared_insert"
+harness = false
+
+[[bench]]
+name = "fragile_gate"
+harness = false
+
+[[bench]]
 name = "cold_rules"
 harness = false
 
