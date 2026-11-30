@@ -40,6 +40,8 @@ fn pair_desc() -> Desc {
             node_kind: 2,
             body: Pat::Seq(vec![Pat::Tok(STRING), Pat::Tok(COLON)]),
             sync: vec![COMMA],
+            insert: Vec::new(),
+            fragile: false,
             mode_hook: None,
         }],
         exprs: vec![],
