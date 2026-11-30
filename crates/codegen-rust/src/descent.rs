@@ -440,8 +440,10 @@ fn lib_rs(grammar_name: &str, grammar_version: &str, lowered: &Lowered) -> Strin
     s.push_str("/// Parse source into the raw event stream: `(events, token_ranges,\n");
     s.push_str("/// error_count)` — the engine's `Run` fields consumers read.\n");
     s.push_str("///\n");
-    s.push_str("/// Lossless on any input (recovery wraps every unplaceable token in an\n");
-    s.push_str("/// ERROR node).\n");
+    s.push_str("/// Lossless on any input: recovery wraps every unplaceable token in\n");
+    s.push_str("/// an ERROR node, and a missing mandatory item (EOF or a sync-\n");
+    s.push_str("/// protected closer) becomes a zero-width MISSING marker at\n");
+    s.push_str("/// `prev_token_end` (the §7.5 missing-marker convention).\n");
     s.push_str("#[must_use]\n");
     s.push_str("pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, std::ops::Range<u32>)>, usize) {\n");
     s.push_str("    let mut engine = parser::Engine::new(source);\n");
@@ -929,7 +931,8 @@ impl<'a> Codegen<'a> {
              //! byte-for-byte.\n\n",
         );
         self.out.push_str("use std::ops::Range;\n\n");
-        self.out.push_str("use runtime_core::ERROR_KIND;\n");
+        self.out
+            .push_str("use runtime_core::{ERROR_KIND, MISSING_KIND};\n");
         self.out.push_str("use runtime_core::events::Event;\n");
         self.out.push_str("use crate::scanner;\n\n");
         self.out
@@ -1015,26 +1018,37 @@ impl<'a> Codegen<'a> {
         self.out.push_str("        self.pos += 1;\n");
         self.out.push_str("        true\n");
         self.out.push_str("    }\n\n");
-        // recover
+        // recover — mirrors descent::Engine::recover line for line: an
+        // ERROR region around placeable garbage, a zero-width MISSING
+        // marker at prev_token_end for a missing mandatory item (EOF or
+        // a sync-protected closer; the §7.5 missing-marker convention).
         self.out
             .push_str("    fn recover(&mut self, sync: &[u16], depth_budget: &mut u32) {\n");
         self.out.push_str("        self.errors += 1;\n");
         self.out
             .push_str("        self.events.push(Event::Error { diag: DIAG_SYNTAX });\n");
-        self.out.push_str(
-            "        self.events.push(Event::Start { kind: ERROR_KIND, forward_parent: None });\n",
-        );
         self.out
             .push_str("        let offending = self.feed.get(self.pos).map(|(kind, _)| *kind);\n");
         self.out.push_str("        match offending {\n");
         self.out
             .push_str("            Some(kind) if !sync.contains(&kind) => {\n");
+        self.out.push_str(
+            "                self.events.push(Event::Start { kind: ERROR_KIND, forward_parent: None });\n",
+        );
         self.out.push_str("                self.bump();\n");
-        self.out.push_str("            }\n");
-        self.out.push_str("            _ => {}\n");
-        self.out.push_str("        }\n");
         self.out
-            .push_str("        self.events.push(Event::Finish);\n");
+            .push_str("                self.events.push(Event::Finish);\n");
+        self.out.push_str("            }\n");
+        self.out.push_str("            _ => {\n");
+        self.out
+            .push_str("                let at = self.last_end;\n");
+        self.out.push_str(
+            "                self.events.push(Event::Token { kind: MISSING_KIND, n_raw: 1 });\n",
+        );
+        self.out
+            .push_str("                self.tokens.push((MISSING_KIND, at..at));\n");
+        self.out.push_str("            }\n");
+        self.out.push_str("        }\n");
         self.out
             .push_str("        *depth_budget = depth_budget.saturating_sub(1);\n");
         self.out.push_str("    }\n\n");
