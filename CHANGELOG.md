@@ -6,6 +6,85 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The per-node error bookkeeping and the change marks — §7.6
+
+- **runtime-core**: [`tree`] — the §7.6 bookkeeping sentence: *"Error/
+  recovery bookkeeping per node: `error_cost: u32` and `has_changes`
+  bit maintained bottom-up — exactly the fields tree-sitter's
+  changed-range diff and reuse checks consume."* [`GreenNode`] gains
+  both. [`error_cost`] sums bottom-up in the builder's existing single
+  scan — tree-sitter's cost constants ([`ERROR_COST_PER_RECOVERY`] =
+  500 per ERROR region + one per skipped byte,
+  [`ERROR_COST_PER_MISSING`] = 110) — and is content-derived, so
+  equality and interning ignore it (equal children already imply equal
+  cost; the intern keys stay unchanged). [`has_changes`] is the edit
+  bit: [`TreeBuilder::with_changed_ranges`] takes the edit's byte
+  ranges, every leaf intersecting one is flagged, and the bit ORs
+  bottom-up onto every ancestor. It is edit metadata, not content —
+  excluded from equality and interning exactly like `parse_state` (an
+  interned instance's canonical bit can only make a consumer more
+  conservative; a lost pruning degrades to a full comparison, never a
+  wrong answer).
+- **incremental**: [`tree_diff`] — the consuming half of the sentence:
+  [`diff_trees_marked`] prunes pairs whose BOTH bits are false (the
+  edit-application invariant: sources byte-identical outside the marks
+  ⇒ untouched, byte-identical content — the tree-sitter
+  get_changed_ranges shape). The full walk keeps its exact contract;
+  the gate (`tests/change_marks.rs`) pins marked ⊆ full, exact
+  equality on drift-free (same-length) edits, the pruning's engagement,
+  and the common edit shapes' exact reports — engine-driven
+  (`Outcome::changed` as the new-side marks, the edit's original range
+  as the old-side marks) over the JSON pack's own lexer. The
+  steady-state bench measures the win: marked 17.5 µs vs full 312.7 µs
+  on the single-token edit (`tree_diff/single_token_edit_marked`),
+  ~17.9× fewer pairs. Consumer example
+  `crates/cli/examples/changed_ranges.rs`
+  (`cargo run -p cli --example changed_ranges`); API snapshot
+  regenerated.
+
+### The expected-set diagnostics — §7.5 / §9.2
+
+- **runtime-core**: [`diagnostic`] — the §7.5 diagnostics sentence the
+  plan quotes and §9.2 calls the adoption battleground: *"every error
+  event carries the expected set from the shadow state (rendered
+  \"expected one of `;`, `}`, end of input\" — biome's
+  `expected_token_any` format), a severity, and repair provenance."*
+  Until now every parse diagnostic in the workspace resolved to the one
+  constant `DIAG_SYNTAX => "syntax error"` (engine `recover`/`recover_step`
+  and all ten packs' funnels); the `TokenSet` expected-set currency sat
+  unused for rendering. The machinery: [`ExpectedToken`] (kind + display
+  spelling), [`ErrorDetail`] (base message, composed static display text,
+  severity, provenance, expected set, end-of-input flag),
+  [`render_expected`] (the plan's clause format verbatim — the parity
+  test pins the static text to it so hand-written messages cannot
+  drift), [`render_detail`] (`base — clause`), and [`ErrorSite`] — the
+  engine-side carrier.
+- **descent**: [`engine`] — the descent analogue of the shadow state's
+  per-state shiftable set: `Desc::first_set` (FIRST over patterns with a
+  cycle-guarded rule walk) plus the engine's mismatch-point expectation
+  (`expected_here`, overwritten at every `Tok`/`Peek`/`PeekSet` failure,
+  unioned across exhausted `Alt` attempts, mirrored inside the fused
+  superinstruction shift so the fused run stays byte-equal). Every
+  `Event::Error` the run emits gains one
+  [`Run::error_sites`] entry — severity, which recovery layer fired
+  (sync fallback vs the recover step), the expected kinds, and whether
+  end of input is acceptable at the error point. Events are unchanged;
+  the side table is additive.
+- **packs** (all ten): per-site (json) / per-funnel-class (the other
+  nine — the funnel's documented sync set) static `DIAG_DETAILS` tables;
+  `error_message` now resolves through the table (the enriched text
+  flows through `syntact trace`'s region kinds unchanged in shape),
+  `error_detail` exposes the structured form, and each pack's tests pin
+  message ↔ detail parity across the table and the corpus. JSON — the
+  differential oracle — carries per-site sets (missing `:`, value
+  position, object element/EOF, array EOF); the json parity test also
+  pins the full recovery sequence of `{"a" 1}` (colon → value → object
+  EOF). Suite: `crates/bench/benches/diag_expected.rs` (clause render,
+  resolve+render, snippet render); consumer example
+  `crates/cli/examples/expected_diagnostics.rs`
+  (`cargo run -p cli --example expected_diagnostics`); API snapshot
+  regenerated.
+
 ### The emitted crate's PGO pipeline — §6.1 pass 13 / issue 045's named gap
 
 - **codegen-rust**: [`descent`] — issue 045's "Remaining gaps (named,
