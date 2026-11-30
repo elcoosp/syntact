@@ -21,6 +21,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use runtime_core::ERROR_KIND;
+use runtime_core::diagnostic::{ErrorDetail, ExpectedToken, RepairProvenance, Severity};
 use runtime_core::events::{self, Event};
 use runtime_core::input::Source;
 use runtime_core::sink::{TriviaRecord, drive_sink};
@@ -57,9 +58,152 @@ pub mod token_kinds {
 /// pack's dense `0..=14` ids and the sentinels stay collision-free.
 pub const ROOT_KIND: u16 = u16::MAX - 3;
 
-/// Diagnostic side-table index meaning "syntax error" — the only message
-/// the v0 reference parser emits (resolved by [`error_message`]).
+/// Diagnostic side-table index meaning "syntax error" — the generic
+/// message for sites with no precise expectation (resolved by
+/// [`error_message`]).
 pub const DIAG_SYNTAX: u32 = 0;
+/// Diagnostic index for value-position garbage: a value was expected
+/// here (`parse_value` / top-level document scan).
+pub const DIAG_EXPECT_VALUE: u32 = 1;
+/// Diagnostic index for a missing `:` between a pair's key and value.
+pub const DIAG_EXPECT_COLON: u32 = 2;
+/// Diagnostic index for garbage inside an object where a pair key,
+/// separator, or the closer was expected.
+pub const DIAG_OBJECT_ELEMENT: u32 = 3;
+/// Diagnostic index for an object ending before its closer.
+pub const DIAG_OBJECT_EOF: u32 = 4;
+/// Diagnostic index for an array ending before its closer.
+pub const DIAG_ARRAY_EOF: u32 = 5;
+
+/// The §7.5 per-site diagnostics (roadmap §7.5: "every error event
+/// carries the expected set … rendered \"expected one of `;`, `}`, end
+/// of input\" — biome's `expected_token_any` format), a severity, and
+/// repair provenance"). Index `N` documents the diagnostic with side-
+/// table index `N`; [`error_message`] resolves the display text through
+/// this table and [`error_detail`] hands out the structured form.
+pub static DIAG_DETAILS: &[ErrorDetail] = &[
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[],
+        at_eof: false,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error — expected one of `\"`, `number`, `true`, `false`, `null`, `{`, `[`, end of input",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[
+            ExpectedToken {
+                kind: kinds::STRING,
+                display: "\"",
+            },
+            ExpectedToken {
+                kind: kinds::NUMBER,
+                display: "number",
+            },
+            ExpectedToken {
+                kind: kinds::TRUE,
+                display: "true",
+            },
+            ExpectedToken {
+                kind: kinds::FALSE,
+                display: "false",
+            },
+            ExpectedToken {
+                kind: kinds::NULL,
+                display: "null",
+            },
+            ExpectedToken {
+                kind: token_kinds::LBRACE,
+                display: "{",
+            },
+            ExpectedToken {
+                kind: token_kinds::LBRACK,
+                display: "[",
+            },
+        ],
+        at_eof: true,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error — expected one of `:`, end of input",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[ExpectedToken {
+            kind: token_kinds::COLON,
+            display: ":",
+        }],
+        at_eof: true,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error — expected one of `\"`, `,`, `}`",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[
+            ExpectedToken {
+                kind: kinds::STRING,
+                display: "\"",
+            },
+            ExpectedToken {
+                kind: token_kinds::COMMA,
+                display: ",",
+            },
+            ExpectedToken {
+                kind: token_kinds::RBRACE,
+                display: "}",
+            },
+        ],
+        at_eof: false,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error — expected one of `\"`, `}`, end of input",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[
+            ExpectedToken {
+                kind: kinds::STRING,
+                display: "\"",
+            },
+            ExpectedToken {
+                kind: token_kinds::RBRACE,
+                display: "}",
+            },
+        ],
+        at_eof: true,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error — expected one of `]`, end of input",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[ExpectedToken {
+            kind: token_kinds::RBRACK,
+            display: "]",
+        }],
+        at_eof: true,
+    },
+];
+
+/// Resolve a diagnostic side-table index to its message text (the §7.5
+/// enriched text when the site carries an expected set).
+#[must_use]
+pub fn error_message(diag: u32) -> &'static str {
+    DIAG_DETAILS
+        .get(diag as usize)
+        .map_or("unknown diagnostic", |detail| detail.message)
+}
+
+/// Resolve a diagnostic side-table index to its structured §7.5 detail
+/// (severity, repair provenance, expected set).
+#[must_use]
+pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
+    DIAG_DETAILS.get(diag as usize)
+}
 
 /// Maximum container nesting depth the recursive-descent parser will
 /// follow. Deeper containers fail cleanly: the offending container opener
@@ -69,15 +213,6 @@ pub const DIAG_SYNTAX: u32 = 0;
 /// below the 2 MiB spawn-thread stack — deep-JSON bombs (`[[[[…`) are a
 /// classic stack-smash `DoS` and MUST NOT reach the stack.
 pub const MAX_DEPTH: usize = 512;
-
-/// Resolve a diagnostic side-table index to its message text.
-#[must_use]
-pub fn error_message(diag: u32) -> &'static str {
-    match diag {
-        DIAG_SYNTAX => "syntax error",
-        _ => "unknown diagnostic",
-    }
-}
 
 /// Parse JSON source into the raw event stream:
 /// `(events, token_ranges, error_count)`.
@@ -235,9 +370,9 @@ impl<'s> Parser<'s> {
     ///
     /// Guarantees progress: at least one byte consumed per failure (or
     /// EOF reached).
-    fn fail_skip(&mut self, start: u32, consume_stray: bool) {
+    fn fail_skip(&mut self, start: u32, consume_stray: bool, diag: u32) {
         self.errors += 1;
-        self.events.push(Event::Error { diag: DIAG_SYNTAX });
+        self.events.push(Event::Error { diag });
         self.events.push(Event::Start {
             kind: ERROR_KIND,
             forward_parent: None,
@@ -335,7 +470,7 @@ impl<'s> Parser<'s> {
                     // No value here: error node covering the garbage up to (not
                     // including) the enclosing closer, then keep parsing.
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_EXPECT_VALUE);
                 }
             }
         }
@@ -352,7 +487,7 @@ impl<'s> Parser<'s> {
         if self.peek() == Some(b':') {
             self.bump(token_kinds::COLON, 1);
         } else {
-            self.fail_skip(self.pos, true);
+            self.fail_skip(self.pos, true, DIAG_EXPECT_COLON);
         }
         self.parse_value();
         self.events.push(Event::Finish);
@@ -365,7 +500,7 @@ impl<'s> Parser<'s> {
             // always consumes it), the enclosing loop resynchronizes on
             // the matching closers — no recursion, no stack smash.
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_SYNTAX);
             return;
         }
         self.depth += 1;
@@ -389,10 +524,10 @@ impl<'s> Parser<'s> {
                     // Garbage inside an object: error + resync (closers are
                     // left for the loop's `}` arm).
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_OBJECT_ELEMENT);
                 }
                 None => {
-                    self.fail_skip(self.pos, true);
+                    self.fail_skip(self.pos, true, DIAG_OBJECT_EOF);
                     break;
                 }
             }
@@ -405,7 +540,7 @@ impl<'s> Parser<'s> {
     fn parse_array(&mut self) {
         if self.depth >= MAX_DEPTH {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_SYNTAX);
             return;
         }
         self.depth += 1;
@@ -426,7 +561,7 @@ impl<'s> Parser<'s> {
                 }
                 Some(_) => self.parse_value(),
                 None => {
-                    self.fail_skip(self.pos, true);
+                    self.fail_skip(self.pos, true, DIAG_ARRAY_EOF);
                     break;
                 }
             }
@@ -455,7 +590,7 @@ impl<'s> Parser<'s> {
                         self.bump(kind, n);
                     } else {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_EXPECT_VALUE);
                     }
                 }
                 None => break, // handled by the peek above; defensive
