@@ -1,0 +1,246 @@
+//! The playground web UI (roadmap §9.3): one self-contained HTML page
+//! served at `GET /`. Inline CSS and JS, no build step, no external
+//! assets — the std-only service ships it as a string and any browser
+//! renders it offline. The panes consume exactly the wire protocol the
+//! parse service already speaks ([`crate::route`]): the pack roster
+//! (`GET /packs`) fills the picker, and `POST /parse {pack, source}`
+//! fills the source, tokens, tree, and status panes — the §9.3 pane
+//! set's first slice: *source, tokens, CST (with trivia/error nodes)*
+//! plus the recovery status (`ok` flips when the tree carries ERROR
+//! nodes, which the tree pane marks).
+//!
+//! The page deliberately introduces no new backend surface: a pane the
+//! wire cannot fill (parse-state trace overlay, lexer mode stack,
+//! query matcher, bench button) is not stubbed — it appears when the
+//! service grows the endpoint that feeds it.
+//!
+//! ```no_run
+//! use playground_server::{Method, Registry, Request, route};
+//!
+//! let req = Request {
+//!     method: Method::Get,
+//!     path: "/".to_owned(),
+//!     body: Vec::new(),
+//! };
+//! let resp = route(&Registry::reference(), 4096, &req);
+//! assert_eq!(resp.status, 200);
+//! assert_eq!(resp.content_type, playground_server::HTML_CONTENT_TYPE);
+//! assert!(resp.body.starts_with("<!DOCTYPE html>"));
+//! ```
+
+/// The playground page (`GET /`): responsive, self-contained, wired to
+/// `/packs` and `/parse`.
+pub const PAGE: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>syntact playground</title>
+<style>
+  :root {
+    --ink: #0f172a;
+    --muted: #64748b;
+    --line: #cbd5e1;
+    --panel: #f8fafc;
+    --accent: #3d6cdb;
+    --error: #b42318;
+    --ok: #067647;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: clamp(0.75rem, 3vw, 2rem);
+    font-family: system-ui, sans-serif;
+    color: var(--ink);
+    background: #eef2f7;
+  }
+  header h1 {
+    margin: 0;
+    font-size: clamp(1.25rem, 4vw, 2rem);
+  }
+  header p { margin: 0.25rem 0 0; color: var(--muted); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 1rem 0;
+  }
+  .controls button {
+    padding: 0.45rem 1.1rem;
+    border: 0;
+    border-radius: 0.4rem;
+    background: var(--accent);
+    color: #fff;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  select, textarea {
+    font: inherit;
+    border: 1px solid var(--line);
+    border-radius: 0.4rem;
+    background: #fff;
+  }
+  textarea {
+    width: 100%;
+    min-height: clamp(6rem, 20vh, 14rem);
+    padding: 0.6rem;
+    resize: vertical;
+    font-family: ui-monospace, monospace;
+  }
+  .panes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    gap: 1rem;
+  }
+  .pane {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 0.75rem;
+    overflow-x: auto;
+  }
+  .pane h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  pre {
+    margin: 0;
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  ul.tree { margin: 0; padding-left: 1.1rem; }
+  ul.tree ul { padding-left: 1.1rem; margin: 0; }
+  .err { color: var(--error); font-weight: 600; }
+  .tok { color: var(--ink); }
+  #status-pane { border-color: var(--line); }
+  .ok { color: var(--ok); }
+  .bad { color: var(--error); font-weight: 600; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>syntact playground</h1>
+  <p>one lossless event protocol, ten packs &mdash; pick a pack, edit the
+  source, parse it. Malformed input never fails: recovery keeps it
+  lossless and the tree carries ERROR nodes.</p>
+</header>
+
+<div class='controls' id='pack-picker'>
+  <label for='pack'>pack</label>
+  <select id='pack'></select>
+  <button id='parse' type='button'>parse</button>
+</div>
+
+<textarea id='source-pane' spellcheck='false'
+  placeholder='type or paste source here'></textarea>
+
+<section class='pane' id='status-pane' aria-live='polite'>
+  <h2>status</h2>
+  <pre id='status'>pick a pack and parse</pre>
+</section>
+
+<div class='panes'>
+  <section class='pane'>
+    <h2>tokens</h2>
+    <pre id='tokens-pane'>-</pre>
+  </section>
+  <section class='pane'>
+    <h2>tree (CST)</h2>
+    <pre id='tree-pane'>-</pre>
+  </section>
+</div>
+
+<script>
+'use strict';
+var packSelect = document.getElementById('pack');
+var source = document.getElementById('source-pane');
+var statusEl = document.getElementById('status');
+var tokensEl = document.getElementById('tokens-pane');
+var treeEl = document.getElementById('tree-pane');
+
+function esc(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function fillPacks() {
+  fetch('/packs').then(function (r) { return r.json(); }).then(function (data) {
+    for (var i = 0; i < data.packs.length; i++) {
+      var option = document.createElement('option');
+      option.value = data.packs[i];
+      option.textContent = data.packs[i];
+      packSelect.appendChild(option);
+    }
+    if (data.packs.indexOf('json') >= 0) { packSelect.value = 'json'; }
+  }).catch(function () {
+    statusEl.textContent = 'pack roster unavailable';
+  });
+}
+
+function renderTree(value, text) {
+  if (value.token) {
+    var kind = value.token.kind;
+    var range = value.token.range;
+    var slice = esc(text.slice(range[0], range[1]));
+    return '<li class=\'tok\'>token ' + kind + ' [' + range[0] + ',' +
+      range[1] + ') ' + slice + '</li>';
+  }
+  var node = value.node;
+  var label = 'node ' + node.kind;
+  if (node.error) { label += ' &mdash; ERROR'; }
+  var html = '<li' + (node.error ? ' class=\'err\'' : '') + '>' + label;
+  if (node.children && node.children.length) {
+    html += '<ul class=\'tree\'>' + node.children.map(function (child) {
+      return renderTree(child, text);
+    }).join('') + '</ul>';
+  }
+  return html + '</li>';
+}
+
+function parse() {
+  statusEl.textContent = 'parsing...';
+  tokensEl.textContent = '-';
+  treeEl.textContent = '-';
+  fetch('/parse', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pack: packSelect.value, source: source.value })
+  }).then(function (r) { return r.json(); }).then(function (data) {
+    if (data.error) {
+      statusEl.innerHTML = '<span class=\'bad\'>request refused:</span> ' +
+        esc(data.error);
+      return;
+    }
+    var verdict = data.ok
+      ? '<span class=\'ok\'>lossless parse, no ERROR nodes</span>'
+      : '<span class=\'bad\'>recovered &mdash; ERROR nodes in the tree</span>';
+    statusEl.innerHTML = 'pack ' + esc(data.pack) + ' &mdash; ' + verdict +
+      ' (' + data.tokens.length + ' tokens)';
+    var text = source.value;
+    tokensEl.innerHTML = data.tokens.map(function (token) {
+      var slice = esc(text.slice(token.start, token.end));
+      return 'kind ' + token.kind + ' [' + token.start + ',' + token.end +
+        ') ' + slice;
+    }).join('\n');
+    var list = document.createElement('ul');
+    list.className = 'tree';
+    list.innerHTML = renderTree(data.tree, text);
+    treeEl.textContent = '';
+    treeEl.appendChild(list);
+  }).catch(function (err) {
+    statusEl.textContent = 'request failed: ' + err;
+  });
+}
+
+document.getElementById('parse').addEventListener('click', parse);
+fillPacks();
+</script>
+</body>
+</html>
+"#;
