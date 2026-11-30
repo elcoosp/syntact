@@ -1,0 +1,32 @@
+# markdown conformance corpus (the §11.3 coverage snapshot's markdown rows)
+=== headings
+tolerated 0
+---
+# Title
+
+### Sub
+=== paragraphs
+tolerated 0
+---
+one
+two
+
+three
+=== mixed-blocks
+tolerated 0
+---
+# H
+text
+## H2
+more
+=== blank-trivia
+tolerated 0
+---
+
+
+leading blanks
+=== deep-heading
+tolerated 0
+---
+###### Deep
+plain line
