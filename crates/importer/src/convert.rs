@@ -79,6 +79,7 @@ pub(super) fn convert(module: &Module) -> (GirDoc, ImportReport) {
                 version: String::new(),
                 extensions: Vec::new(),
                 unicode: false,
+                dialects: Vec::new(),
                 span: ByteSpan::empty(0),
             },
             tokens: Vec::new(),
@@ -530,6 +531,12 @@ fn rule_decl(name: String, kind: RuleKindSurf, node: bool, pratt: Option<PrattHi
         // No speculative-parse boundaries on converted grammars —
         // reuse rides the §7.7 predicate defaults (§5.4 row 3).
         fragile: false,
+        // No declared lookahead margins on converted grammars — the
+        // host's lezer default applies (§5.4 row 3's default column).
+        margin: None,
+        // No dialect gates on converted grammars — every selection
+        // includes them (§5.4 row 6's default column).
+        dialect: None,
         pratt,
         span: ByteSpan::empty(0),
         name_span: ByteSpan::empty(0),
