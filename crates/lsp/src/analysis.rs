@@ -380,6 +380,12 @@ pub fn annotation_doc(word: &str) -> Option<&'static str> {
         "dialect" => {
             "`dialect=\"lts\"` gates the rule on a declared dialect — a selection that omits it projects the rule out of the descriptor program (roadmap §5.4 row 6)."
         }
+        "ir-min" => {
+            "`ir-min=\"1\"` declares the package's inclusive IR schema lower bound (roadmap §5.1 principle 5) — a loader whose schema version is below it refuses the grammar. Absent: no constraint (old documents load unchanged)."
+        }
+        "ir-max" => {
+            "`ir-max=\"1\"` declares the package's inclusive IR schema upper bound (roadmap §5.1 principle 5) — a loader whose schema version is above it refuses the grammar. Absent: unbounded above."
+        }
         "allow-ambiguous" => {
             "`allow-ambiguous=\"true\"` accepts the rule's ambiguous regions as GLR island candidates instead of table fallback (roadmap §6.2, ADR-007)."
         }
@@ -823,7 +829,8 @@ fn error_span(error: &SurfaceError) -> ByteSpan {
         | SurfaceError::DanglingMarker { span, .. }
         | SurfaceError::UnknownRef { span, .. }
         | SurfaceError::BadPratt { span, .. }
-        | SurfaceError::Ir { span, .. } => *span,
+        | SurfaceError::Ir { span, .. }
+        | SurfaceError::SchemaRange { span, .. } => *span,
         SurfaceError::MissingLanguage => ByteSpan::empty(0),
     }
 }
