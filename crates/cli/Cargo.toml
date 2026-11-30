@@ -32,6 +32,7 @@ recovery.workspace = true
 
 [dev-dependencies]
 generated-json.workspace = true
+salsa.workspace = true
 incremental.workspace = true
 packs-json.workspace = true
 pretty_assertions.workspace = true
