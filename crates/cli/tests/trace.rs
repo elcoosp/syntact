@@ -33,7 +33,10 @@ fn json_output_shape_on_mutated_fixture() {
     assert_eq!(output.regions.len(), 1, "regions: {:?}", output.regions);
     let region = &output.regions[0];
     assert_eq!(region.offset, 5);
-    assert_eq!(region.kind, "syntax error");
+    assert_eq!(
+        region.kind,
+        "syntax error — expected one of `:`, end of input"
+    );
     assert_eq!(region.ops.len(), 1);
     assert_eq!(region.ops[0].op, "insert");
     assert_eq!(region.ops[0].token, "colon");
@@ -46,7 +49,7 @@ fn json_output_shape_on_mutated_fixture() {
         "  \"regions\": [\n",
         "    {\n",
         "      \"offset\": 5,\n",
-        "      \"kind\": \"syntax error\",\n",
+        "      \"kind\": \"syntax error — expected one of `:`, end of input\",\n",
         "      \"ops\": [\n",
         "        {\"op\": \"insert\", \"token\": \"colon\"}\n",
         "      ],\n",
@@ -75,7 +78,10 @@ fn eof_failure_inserts_the_missing_brace() {
     assert_eq!(output.regions.len(), 1, "regions: {:?}", output.regions);
     let region = &output.regions[0];
     assert_eq!(region.offset, output.source_len, "EOF region at end");
-    assert_eq!(region.kind, "syntax error");
+    assert_eq!(
+        region.kind,
+        "syntax error — expected one of `\"`, `}`, end of input"
+    );
     assert_eq!(region.ops.len(), 1);
     assert_eq!(region.ops[0].op, "insert");
     assert_eq!(region.ops[0].token, "rbrace");
@@ -106,7 +112,10 @@ fn repair_script_batches_multiple_ops() {
     assert_eq!(output.regions.len(), 1, "regions: {:?}", output.regions);
     let region = &output.regions[0];
     assert_eq!(region.offset, 5);
-    assert_eq!(region.kind, "syntax error");
+    assert_eq!(
+        region.kind,
+        "syntax error — expected one of `:`, end of input"
+    );
     let ops: Vec<(&str, &str)> = region
         .ops
         .iter()
@@ -136,7 +145,13 @@ fn json_traces_multiple_regions_ascending() {
     // garbage token and the missing-colon `1`), so both kinds resolve
     // to the pack's message — the `unexpected <token>` fallback only
     // fires for offsets no pack diagnostic covers.
-    assert_eq!(kinds, ["syntax error", "syntax error"]);
+    assert_eq!(
+        kinds,
+        [
+            "syntax error — expected one of `:`, end of input",
+            "syntax error — expected one of `\"`, `,`, `}`",
+        ]
+    );
     for region in &output.regions {
         assert!(
             region.resync >= region.offset,
@@ -169,7 +184,10 @@ fn toml_pack_reports_native_recovery_regions() {
     let offsets: Vec<usize> = broken.regions.iter().map(|r| r.offset).collect();
     assert_eq!(offsets, [11, 20], "ascending offsets");
     for region in &broken.regions {
-        assert_eq!(region.kind, "syntax error");
+        assert_eq!(
+            region.kind,
+            "syntax error — expected one of `]`, `}`, `,`, `#`, end of input"
+        );
         assert!(
             region.ops.is_empty(),
             "native regions carry no ops: {region:?}"
