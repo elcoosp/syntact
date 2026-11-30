@@ -6,6 +6,88 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The fragile boundary — §5.4 row 3's `@fragile` end to end
+
+- **gir-syntax** + **gir-ir** + **descent-lower** + **codegen-rust** +
+  **incremental**: the *"`@reuse`, `@fragile`, `margin`,
+  `context_key` | incremental compiler | statement/block-level reuse,
+  25-char margin"* row's `@fragile` half. The IR field shipped with
+  issue 030 (`gir_ir::Rule::fragile`, "speculative-parse boundary")
+  and `gir-transform`'s inliner already refused to inline fragile
+  rules, but the surface could not declare the flag, no descriptor
+  carried it, and §7.7's reuse predicate list (*"A subtree is reusable
+  iff all hold … `!has_changes && !is_error && !is_missing &&
+  !is_fragile`"*) had no fragile consumer. Now the surface key
+  `fragile="true"` parses and round-trips (`GrammarBuilder::set_fragile`
+  carries it into the IR), `RuleDesc::fragile` rides the lowering, and
+  the emitted crate exports the annotated rule kinds in
+  `FRAGILE_RULE_KINDS` for its hosts. The consumer is the reuse
+  engine's region seam: `Engine::incremental_edit_with_region_safety`
+  takes the host's boundary bit and refuses the reuse credit for a
+  fragile region (`Rejection::FragileRegion`, hit/reuse counters
+  zeroed, stream still fresh-lex-identical — the issue 030 equivalence
+  gate; an existing `RegionSwitch` refusal stands, the state gate's
+  discipline). Behavioral gate: the same region edit grants the credit
+  on a clear root (fast path hits, tokens reused) and refuses it on
+  the fragile root with an unchanged stream
+  (`incremental/tests/fragile_gate.rs`,
+  `gir-syntax/tests/fragile_surface.rs`,
+  `descent-lower/tests/fragile_carrier.rs`,
+  `codegen-rust/tests/fragile_emission.rs`). Consumer example
+  `crates/cli/examples/fragile_gate.rs`
+  (`cargo run -p cli --example fragile_gate` — the annotation →
+  descriptor → gate wiring); criterion suite
+  `crates/bench/benches/fragile_gate.rs` (clear pass-through beside
+  the refused region edit). The grammar LSP's hover table documents
+  the key, and the API snapshot is regenerated for the new surface
+  field, descriptor field, engine method, rejection variant, and
+  emitted export.
+
+### The declared insertion sets — §5.4 row 2's `insert=[..]` half
+
+- **gir-syntax** + **gir-ir** + **descent-lower** + **descent** +
+  **codegen-rust** + **runtime-core**: the *"`@sync [..]`,
+  `@wrap_error`, `insert=[..]` | recovery synthesis | FOLLOW-based
+  sync + cost table defaults"* row's remaining third — §5.3's recovery
+  block `value { sync=[…] insert=[true, false, null] }`. The IR field
+  shipped with the workspace scaffold (`gir_ir::Rule::insert`,
+  "missing-token candidates for insertion repairs") and the builder
+  seam existed (`GrammarBuilder::set_insert`), but no `.gir` file
+  could declare a set and nothing consumed one. Now the loader parses
+  the comma-separated `insert="tok,…"` key (empty names are `BadValue`
+  shape errors), the IR lowering resolves names against the token
+  table (`UnknownRef` for undeclared ones) and rejects trivia tokens
+  (trivia never renders into the source, so a trivia marker could
+  never fire), and the render round-trip emits `insert="tok,…"`. The
+  declared list rides `descent_lower`'s rule descriptors into the
+  generated kind space, declaration order preserved — order is
+  priority. The engine's missing-marker arm (EOF, or an enclosing
+  closer the sync set protects — the §7.5 site) materializes the first
+  declared candidate as a *typed* zero-width token at `prev_token_end`
+  (a missing `true`, not the opaque `MISSING_KIND` sentinel), and the
+  site's provenance names the new `RepairProvenance::DeclaredInsert`
+  layer; an empty declaration keeps the generic marker byte-for-byte
+  (the §7.5 default the missing-marker suite pins). The emitted parser
+  mirrors the same selection line for line, so engine and emitted
+  crate stay at parity on declared grammars. Behavioral gate: the same
+  malformed `( true )` under the declared set carries a zero-width
+  `kw_true` token and the `DeclaredInsert` provenance, while the
+  un-annotated grammar keeps the `MISSING_KIND` sentinel and
+  `SyncResync` (`descent/tests/declared_insert.rs`,
+  `descent-lower/tests/declared_insert.rs`,
+  `gir-syntax/tests/declared_insert.rs`,
+  `codegen-rust/tests/declared_insert.rs`). Consumer example
+  `crates/cli/examples/declared_insert.rs`
+  (`cargo run -p cli --example declared_insert`); criterion suite
+  `crates/bench/benches/declared_insert.rs` (marker run + lowering,
+  declared vs generic). The grammar LSP's hover table documents the
+  key, and the API snapshot is regenerated for the new descriptor
+  field, surface field, and provenance variant. One honest tradeoff:
+  the typed marker is a real token kind, so the tree's
+  `ERROR_COST_PER_MISSING` bookkeeping (§7.6) does not see it — the
+  error still rides the event stream and the tree's `has_error`, and
+  the generic default keeps the sentinel cost for un-annotated rules.
+
 ### The declared sync sets — §5.4 row 2's surface half
 
 - **gir-syntax**: the `sync="tok,…"` rule annotation — §5.4's
