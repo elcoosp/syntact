@@ -7,6 +7,12 @@
 //!   [`events::Output`] streams, and [`events::process`] validation.
 //! - [`input`] — the [`input::Source`] input layer (line index, byte-accurate
 //!   positions, u32 length guard).
+//! - [`language`] — the [`language::Language`] trait seam (roadmap §8's
+//!   "traits (runtime-core)" block): a pack's identity, its
+//!   [`language::AbiTag`] compatibility contract, and its parse behind
+//!   the structural fn shape — with the §9.5 compile-time ABI pin
+//!   ([`language::Pinned::PIN`]) and the [`language::parse_fn`] bridge
+//!   to the structural seams.
 //! - [`partial`] — viewport parsing over the event protocol (§8's
 //!   `parse_partial`, the lezer `stopAt` analogue): a stream-level cut at a
 //!   visible-end offset that keeps the truncated stream well-formed and
@@ -39,6 +45,7 @@
 pub mod diagnostic;
 pub mod events;
 pub mod input;
+pub mod language;
 pub mod partial;
 pub mod persistent;
 pub mod query;
