@@ -362,6 +362,7 @@ fn hand_built_doc_renders_and_reloads() {
             version: String::new(),
             extensions: vec![],
             unicode: false,
+            dialects: vec![],
             span: ByteSpan::default(),
         },
         tokens: vec![],
