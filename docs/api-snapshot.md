@@ -371,6 +371,14 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/ll1.rs: pub obstruction: Option<Obstruction>,
 - src/ll1.rs: pub const fn pass() -> Self {
 - src/ll1.rs: pub fn ll1_verdicts(
+- src/report.rs: pub struct DeterminismScore {
+- src/report.rs: pub productions: usize,
+- src/report.rs: pub deterministic: usize,
+- src/report.rs: pub ll1: usize,
+- src/report.rs: pub k_gt_1: usize,
+- src/report.rs: pub fn percent_deterministic(&self) -> f64 {
+- src/report.rs: pub fn percent_ll1(&self) -> f64 {
+- src/report.rs: pub fn percent_k_gt_1(&self) -> f64 {
 - src/report.rs: pub enum Backend {
 - src/report.rs: pub struct ConflictSite {
 - src/report.rs: pub rule: RuleId,
@@ -396,6 +404,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/report.rs: pub fn compute_with_ambiguities(grammar: &Grammar, automaton: &lr_shadow::Automaton) -> Self {
 - src/report.rs: pub fn backend_for(&self, rule: RuleId) -> Backend {
 - src/report.rs: pub fn all_deterministic(&self) -> bool {
+- src/report.rs: pub fn score(&self) -> DeterminismScore {
 - src/report.rs: pub fn left_recursion(grammar: &Grammar) -> Vec<bool> {
 - src/report.rs: pub fn left_recursion_with_first(grammar: &Grammar, first: &FirstSets) -> Vec<bool> {
 - src/suggest.rs: pub enum Suggestion {
