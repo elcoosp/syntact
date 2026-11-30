@@ -142,6 +142,12 @@ pub enum RepairProvenance {
     /// around the skipped token, always consuming (the progress
     /// guarantee).
     RecoverStep,
+    /// A declared insertion candidate materialized (roadmap §5.4 row 2
+    /// / §5.3's `insert=[…]`): the rule declared the tokens a
+    /// missing-item site may insert, and the first declared candidate
+    /// became a typed zero-width marker instead of the opaque
+    /// [`crate::MISSING_KIND`] sentinel.
+    DeclaredInsert,
 }
 
 /// One expected token: its kind and the display spelling diagnostics
