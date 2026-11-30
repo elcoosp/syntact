@@ -58,4 +58,6 @@ pub use engine::{
     ContextHash, Engine, Lexer, Outcome, Rejection, ReuseCursor, Stats, reused_subtree_bytes,
 };
 pub use rope::Rope;
-pub use tree_diff::{DiffVisitor, RangeCollector, SubtreeVerdict, changed_tree_ranges, diff_trees};
+pub use tree_diff::{
+    DiffVisitor, RangeCollector, SubtreeVerdict, changed_tree_ranges, diff_trees, diff_trees_marked,
+};
