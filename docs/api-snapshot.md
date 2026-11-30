@@ -446,6 +446,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/ir.rs: pub allow_ambiguous: bool,
 - src/ir.rs: pub sync: Vec<TokenId>,
 - src/ir.rs: pub insert: Vec<TokenId>,
+- src/ir.rs: pub const SCHEMA_VERSION: u32 = 1;
 - src/ir.rs: pub struct Grammar {
 - src/ir.rs: pub name: String,
 - src/ir.rs: pub version: String,
@@ -516,6 +517,8 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/doc.rs: pub extensions: Vec<String>,
 - src/doc.rs: pub unicode: bool,
 - src/doc.rs: pub dialects: Vec<String>,
+- src/doc.rs: pub ir_min: Option<u32>,
+- src/doc.rs: pub ir_max: Option<u32>,
 - src/doc.rs: pub span: ByteSpan,
 - src/doc.rs: pub enum TokenKindSurf {
 - src/doc.rs: pub struct TokenDecl {
@@ -1289,6 +1292,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub parse_events: ParseEventsFn,
 - src/lib.rs: pub error_message: ErrorMessageFn,
 - src/lib.rs: pub root_kind: u16,
+- src/lib.rs: pub fn for_language<L: Language<Green = Arc<GreenNode>>>(
 - src/lib.rs: pub struct PackRegistry {
 - src/lib.rs: pub fn new() -> Self {
 - src/lib.rs: pub fn register(&mut self, entry: PackEntry) {
@@ -1502,9 +1506,18 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/input.rs: pub fn line_col(&self, offset: u32) -> (u32, u32) {
 - src/input.rs: pub fn line_text(&self, line: u32) -> &'s str {
 - src/input.rs: pub fn line_count(&self) -> u32 {
+- src/language.rs: pub struct AbiTag {
+- src/language.rs: pub events: u16,
+- src/language.rs: pub tree: u16,
+- src/language.rs: pub const RUNTIME: Self = Self { events: 1, tree: 1 };
+- src/language.rs: pub const fn compatible_with(self, other: Self) -> bool {
+- src/language.rs: pub trait Language: Send + Sync {
+- src/language.rs: pub trait Pinned: Language {
+- src/language.rs: pub fn parse_fn<L>() -> crate::query::ParseFn
 - src/lib.rs: pub mod diagnostic;
 - src/lib.rs: pub mod events;
 - src/lib.rs: pub mod input;
+- src/lib.rs: pub mod language;
 - src/lib.rs: pub mod partial;
 - src/lib.rs: pub mod persistent;
 - src/lib.rs: pub mod query;
@@ -1883,6 +1896,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const BLOCK_COMMENT: u16 = 78;
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct C;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
 - src/reference.rs: pub const DIAG_FORCE: u32 = 2;
@@ -1907,6 +1921,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const WHITESPACE: u16 = 6;
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct Csv;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_JUNK: u32 = 1;
 - src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
@@ -1931,6 +1946,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const COMMENT: u16 = 8;
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct Ini;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_LINE: u32 = 1;
 - src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
@@ -1953,6 +1969,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const FALSE: u16 = 6;
 - src/lib.rs: pub const NULL: u16 = 7;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct Json;
 - src/reference.rs: pub mod token_kinds {
 - src/reference.rs: pub const LBRACE: u16 = 8;
 - src/reference.rs: pub const RBRACE: u16 = 9;
@@ -2008,6 +2025,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub body: std::ops::Range<u32>,
 - src/lib.rs: pub whole: std::ops::Range<u32>,
 - src/lib.rs: pub fn code_fences(source: &str) -> Vec<CodeFence> {
+- src/lib.rs: pub struct Markdown;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_LINE: u32 = 1;
 - src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
@@ -2129,6 +2147,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const LAMBDA: u16 = 104;
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct Python;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
 - src/reference.rs: pub const DIAG_FORCE: u32 = 2;
@@ -2250,6 +2269,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const BLOCK_COMMENT: u16 = 103;
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct Rust;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
 - src/reference.rs: pub const DIAG_FORCE: u32 = 2;
@@ -2321,6 +2341,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const BLOCK_COMMENT: u16 = 46;
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct Sql;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
 - src/reference.rs: pub const DIAG_FORCE: u32 = 2;
@@ -2361,6 +2382,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const COMMENT: u16 = 22;
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct Toml;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
 - src/reference.rs: pub const MAX_DEPTH: usize = 512;
@@ -2488,6 +2510,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const QUESTION_QUESTION: u16 = 104;
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
+- src/lib.rs: pub struct TypeScript;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
 - src/reference.rs: pub const DIAG_FORCE: u32 = 2;
