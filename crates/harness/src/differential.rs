@@ -248,6 +248,7 @@ pub fn json_desc() -> Desc {
                 sync: vec![jk::COMMA, jk::RBRACE, jk::RBRACK],
                 insert: Vec::new(),
                 fragile: false,
+                margin: None,
                 mode_hook: None,
             },
             RuleDesc {
@@ -266,6 +267,7 @@ pub fn json_desc() -> Desc {
                 sync: vec![jk::COMMA, jk::RBRACE, jk::RBRACK],
                 insert: Vec::new(),
                 fragile: false,
+                margin: None,
                 mode_hook: None,
             },
             RuleDesc {
@@ -274,6 +276,7 @@ pub fn json_desc() -> Desc {
                 sync: vec![jk::COMMA, jk::RBRACE, jk::RBRACK],
                 insert: Vec::new(),
                 fragile: false,
+                margin: None,
                 mode_hook: None,
             },
         ],
