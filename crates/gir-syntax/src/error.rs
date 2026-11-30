@@ -144,6 +144,20 @@ pub enum SurfaceError {
         /// The IR message.
         message: String,
     },
+    /// The package's declared IR schema range (`ir-min=`/`ir-max=`,
+    /// roadmap §5.1 principle 5) does not include the loader's schema
+    /// version — the package was written for a schema this loader does
+    /// not implement.
+    SchemaRange {
+        /// The declared inclusive range (lower, upper) after defaults
+        /// (`ir-min` absent = 0, `ir-max` absent = unbounded).
+        range: (u32, u32),
+        /// The schema version the loader implements
+        /// ([`gir_ir::SCHEMA_VERSION`]).
+        actual: u32,
+        /// The `language` node span.
+        span: ByteSpan,
+    },
 }
 
 impl fmt::Display for SurfaceError {
@@ -196,6 +210,17 @@ impl fmt::Display for SurfaceError {
             }
             Self::Ir { span, message } => {
                 write!(f, "grammar invalid at byte {}: {message}", span.start)
+            }
+            Self::SchemaRange {
+                range,
+                actual,
+                span,
+            } => {
+                write!(
+                    f,
+                    "grammar needs IR schema {}..={} but this loader implements schema {} (byte {})",
+                    range.0, range.1, actual, span.start
+                )
             }
         }
     }
