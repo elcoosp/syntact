@@ -1,7 +1,7 @@
 //! Expected-token masks (issue 022): `(state → expected token set)` as
 //! a static table over packed [`TokenSet`] slots with O(1) hashed
 //! lookup — the per-state record the §7.4 shadow-state sketch spreads
-//! across the pipeline (the automaton's [`crate::Automaton::expected`]
+//! across the pipeline (the automaton's `lr_shadow::Automaton::expected`
 //! answers the same query live; these tables are the precomputed,
 //! emitter-ready form).
 //!
