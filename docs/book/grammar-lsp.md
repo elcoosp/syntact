@@ -65,7 +65,7 @@ answers per document — deterministic under name collisions.
 - **hover** — signatures on declarations and references (the raw KDL
   node), and documentation for every annotation word (`kind`, `node`,
   `reuse`, `wrap-error`, `sync`, `insert`, `cold`, `fragile`,
-  `allow-ambiguous`, `lbp`/`rbp`/`assoc`, `trivia`, `index-bound`,
+  `margin`, `dialects`, `dialect`, `allow-ambiguous`, `lbp`/`rbp`/`assoc`, `trivia`, `index-bound`,
   `allow-trailing`, `unicode`) and marker.
 - **definition** — from a reference to the declaration's name span.
 - **references** — every site of the symbol under the cursor,
