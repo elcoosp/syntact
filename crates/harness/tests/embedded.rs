@@ -5,53 +5,10 @@
 use harness::{Corpus, Differential, Summary, run_corpus};
 
 /// The embedded conformance corpus (all JSON families + malformed with
-/// budgets) — the same discipline the flagship packs embed.
-const CORPUS_TEXT: &str = "\
-# json conformance corpus (issue 017)
-=== empty
-tolerated 0
----
-=== scalars
-tolerated 0
----
-[1, -2.5e3, true, false, null, \"s\"]
-=== object
-tolerated 0
----
-{\"a\": 1, \"b\": [true, null], \"c\": {\"d\": []}}
-=== nested
-tolerated 0
----
-  [ 1 , [ 2 , [ 3 ] ] ]
-=== unicode-string
-tolerated 0
----
-\"str with \\u00e9 escape\"
-=== scalar-document
-tolerated 0
----
-1 2
-=== trailing-comma
-tolerated 0
----
-{\"a\": 1,}
-=== missing-value
-tolerated 2
----
-{\"a\": }
-=== unterminated-array
-tolerated 1
----
-[1, 2
-=== bad-literal
-tolerated 1
----
-tru
-=== garbage
-tolerated 1
----
-@#$
-";
+/// budgets) — the same discipline the flagship packs embed. Shared with
+/// the §11.3 coverage snapshot (`crates/harness/corpora/json.txt`), so
+/// the runner gates and the dashboard drive one fixture set.
+const CORPUS_TEXT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/corpora/json.txt"));
 
 #[test]
 fn embedded_corpus_is_all_green() {
