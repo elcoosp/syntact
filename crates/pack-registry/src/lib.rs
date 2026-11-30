@@ -57,6 +57,10 @@ pub struct PackEntry {
     pub parse_events: ParseEventsFn,
     /// The side-table diagnostic namer (see [`ErrorMessageFn`]).
     pub error_message: ErrorMessageFn,
+    /// The implicit root kind the pack's tree builder wraps its event
+    /// stream with (each pack's `ROOT_KIND`) — the kind the conformance
+    /// gates' balance check wraps raw streams with.
+    pub root_kind: u16,
 }
 
 /// The pack registry (fixed registration order — deterministic).
@@ -90,6 +94,7 @@ impl PackRegistry {
             ParseFn,
             ParseEventsFn,
             ErrorMessageFn,
+            u16,
         ); 10] = [
             (
                 "json",
@@ -98,6 +103,7 @@ impl PackRegistry {
                 packs_json::parse,
                 packs_json::reference::parse_events,
                 packs_json::reference::error_message,
+                packs_json::reference::ROOT_KIND,
             ),
             (
                 "toml",
@@ -106,6 +112,7 @@ impl PackRegistry {
                 packs_toml::parse,
                 packs_toml::reference::parse_events,
                 packs_toml::reference::error_message,
+                packs_toml::ROOT_KIND,
             ),
             (
                 "python",
@@ -114,6 +121,7 @@ impl PackRegistry {
                 packs_python::parse,
                 packs_python::reference::parse_events,
                 packs_python::reference::error_message,
+                packs_python::ROOT_KIND,
             ),
             (
                 "typescript",
@@ -122,6 +130,7 @@ impl PackRegistry {
                 packs_typescript::parse,
                 packs_typescript::reference::parse_events,
                 packs_typescript::reference::error_message,
+                packs_typescript::ROOT_KIND,
             ),
             (
                 "rust",
@@ -130,6 +139,7 @@ impl PackRegistry {
                 packs_rust::parse,
                 packs_rust::reference::parse_events,
                 packs_rust::reference::error_message,
+                packs_rust::ROOT_KIND,
             ),
             (
                 "c",
@@ -138,6 +148,7 @@ impl PackRegistry {
                 packs_c::parse,
                 packs_c::reference::parse_events,
                 packs_c::reference::error_message,
+                packs_c::ROOT_KIND,
             ),
             (
                 "sql",
@@ -146,6 +157,7 @@ impl PackRegistry {
                 packs_sql::parse,
                 packs_sql::reference::parse_events,
                 packs_sql::reference::error_message,
+                packs_sql::ROOT_KIND,
             ),
             (
                 "ini",
@@ -154,6 +166,7 @@ impl PackRegistry {
                 packs_ini::parse,
                 packs_ini::reference::parse_events,
                 packs_ini::reference::error_message,
+                packs_ini::ROOT_KIND,
             ),
             (
                 "csv",
@@ -162,6 +175,7 @@ impl PackRegistry {
                 packs_csv::parse,
                 packs_csv::reference::parse_events,
                 packs_csv::reference::error_message,
+                packs_csv::ROOT_KIND,
             ),
             (
                 "markdown",
@@ -170,9 +184,12 @@ impl PackRegistry {
                 packs_markdown::parse,
                 packs_markdown::reference::parse_events,
                 packs_markdown::reference::error_message,
+                packs_markdown::ROOT_KIND,
             ),
         ];
-        for (name, language_id, extensions, parse, parse_events, error_message) in entries {
+        for (name, language_id, extensions, parse, parse_events, error_message, root_kind) in
+            entries
+        {
             registry.register(PackEntry {
                 name,
                 language_id,
@@ -180,6 +197,7 @@ impl PackRegistry {
                 parse,
                 parse_events,
                 error_message,
+                root_kind,
             });
         }
         registry
