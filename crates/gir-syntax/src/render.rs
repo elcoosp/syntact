@@ -121,8 +121,15 @@ fn render_rule(rule: &crate::doc::RuleDecl, out: &mut String) {
         out.push_str(" sync=");
         out.push_str(&quote(&rule.sync.join(",")));
     }
+    if !rule.insert.is_empty() {
+        out.push_str(" insert=");
+        out.push_str(&quote(&rule.insert.join(",")));
+    }
     if rule.cold {
         out.push_str(" cold=\"true\"");
+    }
+    if rule.fragile {
+        out.push_str(" fragile=\"true\"");
     }
     if let Some(pratt) = rule.pratt {
         out.push_str(" lbp=");
