@@ -6,6 +6,70 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The IR schema version gate — §5.1 principle 5's versioning half
+
+- **gir-ir** + **gir-syntax**: the roadmap's *"Versioned + feature-
+  gated. The IR has a schema version; packages declare `ir_min`/
+  `ir_max`; unknown annotations are errors, unknown sections are
+  warnings (forward-compat)"* principle, versioning half (the
+  unknown-annotation/unknown-section half shipped with the loader).
+  `gir_ir::SCHEMA_VERSION` is the canonical revision of the typed IR
+  shape (`1`; a breaking IR change bumps it). The `language` node
+  declares the inclusive range the package accepts — `ir-min=`/
+  `ir-max=` decimal keys — and the loader refuses a declared range that
+  does not include the loader's schema version
+  (`SurfaceError::SchemaRange`, at the `language` node's span, naming
+  the declared range and the implemented version); a non-numeric bound
+  is a `BadValue` shape error. Forward-compat is the point: keys absent
+  means no constraint, so every existing document loads unchanged (the
+  semver policy's "new surface syntax must load old documents
+  unchanged" rule 4), and the canonical renderer emits both keys back.
+  The grammar LSP's hover table documents the keys. Gates:
+  `gir-syntax/tests/schema_version.rs` (absent-keys load unchanged,
+  declared range parses + renders back, excluding range refuses with
+  the right variant, `ir-min` alone gates, straddling range loads,
+  shape errors), API snapshot regenerated for the new constant, error
+  variant, and `LanguageMeta` fields.
+
+### The Language trait seam — §8's `Language` + §9.5's `AbiTag` contract
+
+- **runtime-core** + all ten packs + **pack-registry** + **codegen-rust**:
+  the roadmap's public-API sketch — §8's *"traits (runtime-core)"*
+  block (`pub trait Language: Send + Sync { const NAME; const ABI:
+  AbiTag; type Green; fn parse(…) }`) and §9.5's *"Generated crates pin
+  `runtime-core` by semver + `AbiTag` (compile-time check)"*, both
+  grep-verified absent (no `trait Language`, no `AbiTag` anywhere) and
+  now landed on the shipped 1.0 shapes. `runtime_core::language` carries
+  the seam: `Language` is the trait face of a pack (identity + tag +
+  the structural `fn(&str) -> Result<Arc<GreenNode>, String>` parse
+  every consumer already drives — the sketch's allocator/`ParseMode`
+  signature predates the 1.0 freeze and the §7.2 sink/mode design);
+  `AbiTag` is the compat contract — the version pair of the two
+  substrates generated code consumes (event protocol, green tree), both
+  frozen at 1.0 by the semver policy; `Pinned` is the §9.5
+  compile-time check mechanically — a blanket impl gives every
+  `Language` a `const PIN: ()` asserting the tag, and one pack-side item
+  (`const _: () = <Json as Pinned>::PIN;`) makes a foreign-ABI pack
+  refuse to compile; `parse_fn` is the bridge back to the structural
+  seams, monomorphized per pack — the `language_seam` bench pins that
+  dispatch through it costs exactly what the pack's own fn costs. Each
+  of the ten packs gained its marker impl (`packs_json::Json`,
+  `packs_toml::Toml`, …) with the pin item; `pack_registry`'s canonical
+  `reference()` roster is now built through
+  `PackEntry::for_language` (the entry's name is `Language::NAME` — no
+  duplicate literal), and the emitted crate carries the §4.3 `lib.rs`
+  row: `GRAMMAR_NAME`/`GRAMMAR_VERSION`/`RUNTIME_ABI` public tags plus
+  the `Grammar` impl and its pin. Gates:
+  `runtime-core/tests/language_trait.rs` (trait face == structural face,
+  generic consumers, typed `Err` side, losslessness through the bridge,
+  tag semantics), `pack-registry/tests/language_entries.rs`
+  (trait-built registry entry-for-entry identical to every pack's own
+  structural fn), `codegen-rust/tests/language_emission.rs` (the emitted
+  impl, tags, and pin), consumer example
+  `crates/cli/examples/language_seam.rs`, criterion suite
+  `crates/bench/benches/language_seam.rs`, API snapshot regenerated for
+  the new surface.
+
 ### The dialect gates — §5.4 row 6's `@dialect` end to end
 
 - **gir-syntax** + **gir-ir** + **descent-lower**: the
