@@ -1,0 +1,31 @@
+# typescript conformance corpus (the §11.3 coverage snapshot's typescript rows)
+=== modules
+tolerated 0
+---
+import d, { a as b, c } from "mod";
+import * as ns from "mod";
+export const x = 1;
+export default 42;
+=== types
+tolerated 0
+---
+let u: string | number = 1;
+let g: Map<string, Array<number>> = new Map();
+let t: [string, number] = ["", 0];
+=== interfaces
+tolerated 0
+---
+interface I { a: number; b?: string; m(x: number): void; }
+interface J<T> { v: T[]; }
+=== enums
+tolerated 0
+---
+enum E { A, B = 1, C }
+=== missing-value
+tolerated 1
+---
+let x = ;
+=== unterminated-array
+tolerated 1
+---
+x = [1, 2;
