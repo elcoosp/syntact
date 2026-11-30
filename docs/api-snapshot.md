@@ -291,6 +291,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub bad_kind: u16,
 - src/lib.rs: pub trivia_kind: Option<u16>,
 - src/lib.rs: pub bracket_pairs: Vec<(u16, u16)>,
+- src/lib.rs: pub cold_of_rule: Vec<bool>,
 - src/lib.rs: pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
 - src/lib.rs: pub fn feed(&self, scanner: &Scanner, source: &str) -> Vec<(u16, Range<u32>)> {
 
@@ -473,6 +474,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/ir.rs: pub fn token_id(&self, name: &str) -> Option<TokenId> {
 - src/ir.rs: pub fn set_node_rule(&mut self, id: RuleId, node: bool) -> &mut Self {
 - src/ir.rs: pub fn set_reuse(&mut self, id: RuleId, reuse: bool) -> &mut Self {
+- src/ir.rs: pub fn set_cold(&mut self, id: RuleId, cold: bool) -> &mut Self {
 - src/ir.rs: pub fn set_list(&mut self, id: RuleId, list: bool) -> &mut Self {
 - src/ir.rs: pub fn set_wrap_error(&mut self, id: RuleId, wrap_error: bool) -> &mut Self {
 - src/ir.rs: pub fn set_pratt(&mut self, id: RuleId, hint: PrattHint) -> &mut Self {
@@ -533,6 +535,8 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/doc.rs: pub reuse: bool,
 - src/doc.rs: pub wrap_error: bool,
 - src/doc.rs: pub allow_ambiguous: bool,
+- src/doc.rs: pub sync: Vec<String>,
+- src/doc.rs: pub cold: bool,
 - src/doc.rs: pub pratt: Option<PrattHint>,
 - src/doc.rs: pub span: ByteSpan,
 - src/doc.rs: pub name_span: ByteSpan,
