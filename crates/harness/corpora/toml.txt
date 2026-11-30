@@ -1,0 +1,31 @@
+# toml conformance corpus (the §11.3 coverage snapshot's toml rows)
+=== scalars
+tolerated 0
+---
+a = 1
+b = true
+c = 3.14e-2
+=== strings
+tolerated 0
+---
+name = "basic \n escape"
+literal = 'no escapes here'
+=== table
+tolerated 0
+---
+[server]
+host = "localhost"
+port = 8080
+=== arrays
+tolerated 0
+---
+nums = [1, [2, 3],]
+tags = ["a", "b"]
+=== inline-table
+tolerated 0
+---
+point = { x = 1, y = 2 }
+=== missing-value
+tolerated 1
+---
+a =
