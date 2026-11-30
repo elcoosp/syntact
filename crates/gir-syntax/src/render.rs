@@ -41,6 +41,10 @@ fn render_language(doc: &GirDoc, out: &mut String) {
     if doc.language.unicode {
         out.push_str(" unicode=\"true\"");
     }
+    if !doc.language.dialects.is_empty() {
+        out.push_str(" dialects=");
+        out.push_str(&quote(&doc.language.dialects.join(",")));
+    }
     out.push('\n');
 }
 
@@ -130,6 +134,14 @@ fn render_rule(rule: &crate::doc::RuleDecl, out: &mut String) {
     }
     if rule.fragile {
         out.push_str(" fragile=\"true\"");
+    }
+    if let Some(margin) = rule.margin {
+        out.push_str(" margin=");
+        out.push_str(&margin.to_string());
+    }
+    if let Some(dialect) = &rule.dialect {
+        out.push_str(" dialect=");
+        out.push_str(&quote(dialect));
     }
     if let Some(pratt) = rule.pratt {
         out.push_str(" lbp=");
