@@ -174,10 +174,22 @@ pub struct RuleDecl {
     /// inside this rule. Empty means the FOLLOW-derived default — the
     /// declared list wins over the inference in `descent-lower`.
     pub sync: Vec<String>,
+    /// Declared insertion candidates (`insert="tok,…"`, roadmap §5.4
+    /// row 2 / §5.3's recovery block `insert=[true, false, null]`): the
+    /// tokens a missing-item site inside this rule may materialize.
+    /// Empty means the generic missing-marker default — the declared
+    /// list wins over the opaque sentinel in the engine and the emitted
+    /// parser (the first declared candidate; author order is priority).
+    pub insert: Vec<String>,
     /// Cold-path annotation (`cold="true"`, roadmap §5.4 row 5): the
     /// emitted parser places `#[cold]` on the rule's function — the
     /// OXC discipline (§2.1: error paths annotated `#[cold]`).
     pub cold: bool,
+    /// Speculative-parse boundary (`fragile="true"`, roadmap §5.4 row
+    /// 3 / issue 030): §7.7's `!is_fragile` reuse predicate refuses
+    /// incremental reuse for the rule's subtrees, and the emitted crate
+    /// exports the annotated kinds for its hosts.
+    pub fragile: bool,
     /// Pratt precedence hint (`lbp=`/`rbp=`/`assoc=` properties).
     pub pratt: Option<PrattHint>,
     /// The whole node span.
