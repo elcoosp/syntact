@@ -31,6 +31,8 @@ use runtime_core::tree::{GreenChild, GreenNode};
 #[cfg(not(feature = "loom"))]
 fn root(token_range: Range<u32>) -> Arc<GreenNode> {
     Arc::new(GreenNode {
+        error_cost: 0,
+        has_changes: false,
         parse_state: runtime_core::tree::PARSE_STATE_NONE,
         kind: 10,
         text_len: 6,
