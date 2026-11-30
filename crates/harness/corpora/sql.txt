@@ -1,0 +1,31 @@
+# sql conformance corpus (the §11.3 coverage snapshot's sql rows)
+=== select
+tolerated 0
+---
+SELECT * FROM users;
+select id, name from users;
+SELECT u.id, u.name FROM users AS u;
+=== joins
+tolerated 0
+---
+SELECT a FROM t JOIN u ON t.id = u.id;
+SELECT a FROM t LEFT JOIN u ON t.id = u.tid;
+=== predicates
+tolerated 0
+---
+SELECT a FROM t WHERE x > 5 AND y LIKE 'a%';
+SELECT a FROM t ORDER BY a DESC, b LIMIT 10;
+SELECT a BETWEEN 1 AND 10 FROM t;
+=== subqueries
+tolerated 0
+---
+SELECT a FROM t WHERE id IN (SELECT id FROM u);
+SELECT (SELECT MAX(x) FROM t) AS m;
+=== missing-columns
+tolerated 1
+---
+SELECT FROM t;
+=== keyword-typo
+tolerated 2
+---
+CREATE TABL t (a);
