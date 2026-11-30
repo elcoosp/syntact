@@ -323,12 +323,40 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/first_follow.rs: pub sets: Vec<LookSet>,
 - src/first_follow.rs: pub fn compute(grammar: &Grammar, first: &FirstSets) -> Self {
 - src/first_follow.rs: pub fn follow(&self, id: RuleId) -> &LookSet {
+- src/heatmap.rs: pub struct ConflictProfile {
+- src/heatmap.rs: pub documents: u64,
+- src/heatmap.rs: pub accepted: u64,
+- src/heatmap.rs: pub tokens: u64,
+- src/heatmap.rs: pub decisions: BTreeMap<RuleId, u64>,
+- src/heatmap.rs: pub fn profile(automaton: &lr_shadow::Automaton, feeds: &[Vec<Look>]) -> ConflictProfile {
+- src/heatmap.rs: pub struct HeatRow {
+- src/heatmap.rs: pub rule: RuleId,
+- src/heatmap.rs: pub name: String,
+- src/heatmap.rs: pub backend: Backend,
+- src/heatmap.rs: pub sites: u64,
+- src/heatmap.rs: pub ambiguities: u64,
+- src/heatmap.rs: pub allowed: bool,
+- src/heatmap.rs: pub decisions: u64,
+- src/heatmap.rs: pub density: f64,
+- src/heatmap.rs: pub profiled: bool,
+- src/heatmap.rs: pub struct AmbiguityHeatmap {
+- src/heatmap.rs: pub rows: Vec<HeatRow>,
+- src/heatmap.rs: pub documents: u64,
+- src/heatmap.rs: pub accepted: u64,
+- src/heatmap.rs: pub tokens: u64,
+- src/heatmap.rs: pub profiled_rules: usize,
+- src/heatmap.rs: pub fn compute(
+- src/heatmap.rs: pub fn row(&self, rule: RuleId) -> Option<&HeatRow> {
 - src/lib.rs: pub mod first_follow;
+- src/lib.rs: pub mod heatmap;
 - src/lib.rs: pub mod ll1;
 - src/lib.rs: pub mod report;
+- src/lib.rs: pub mod suggest;
 - src/lib.rs: pub use first_follow::{FirstSet, FirstSets, FollowSets, LookSet};
+- src/lib.rs: pub use heatmap::{AmbiguityHeatmap, ConflictProfile, HeatRow, profile};
 - src/lib.rs: pub use ll1::{Conflict, Ll1Verdict, Obstruction};
 - src/lib.rs: pub use report::{
+- src/lib.rs: pub use suggest::{Suggestion, classify};
 - src/ll1.rs: pub struct Conflict {
 - src/ll1.rs: pub token: TokenId,
 - src/ll1.rs: pub branches: (usize, usize),
@@ -365,6 +393,9 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/report.rs: pub fn all_deterministic(&self) -> bool {
 - src/report.rs: pub fn left_recursion(grammar: &Grammar) -> Vec<bool> {
 - src/report.rs: pub fn left_recursion_with_first(grammar: &Grammar, first: &FirstSets) -> Vec<bool> {
+- src/suggest.rs: pub enum Suggestion {
+- src/suggest.rs: pub fn classify(ambiguity: &Ambiguity) -> Suggestion {
+- src/suggest.rs: pub fn lines(ambiguity: &Ambiguity) -> Vec<String> {
 
 ## crates/gir-ir
 
@@ -915,6 +946,12 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/driver.rs: pub error: Option<StepError>,
 - src/driver.rs: pub shifts: u64,
 - src/driver.rs: pub reduces: u64,
+- src/driver.rs: pub struct StateVisits {
+- src/driver.rs: pub fn new() -> Self {
+- src/driver.rs: pub fn disabled() -> Self {
+- src/driver.rs: pub fn get(&self, state: u32) -> u64 {
+- src/driver.rs: pub fn iter(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+- src/driver.rs: pub fn parse_traced(
 - src/driver.rs: pub fn parse(automaton: &Automaton, tokens: &[Look]) -> ParseOutcome {
 - src/island.rs: pub const MAX_VERSIONS: usize = 6;
 - src/island.rs: pub const DEFAULT_STEP_BUDGET: u64 = 8_192;
@@ -1629,7 +1666,9 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/tree.rs: pub fn attach_trivia_records(&mut self, records: &[TriviaRecord]) {
 - src/tree.rs: pub fn attach_trivia_owned(&mut self, records: Vec<TriviaRecord>) {
 - src/tree.rs: pub fn finish(mut self) -> Result<Arc<GreenNode>, String> {
+- src/view/mod.rs: pub mod red;
 - src/view/mod.rs: pub mod visit;
+- src/view/mod.rs: pub use red::RedNode;
 - src/view/mod.rs: pub enum WalkEvent<'t> {
 - src/view/mod.rs: pub struct GreenCursor<'t> {
 - src/view/mod.rs: pub fn new(root: &'t Arc<GreenNode>) -> Self {
@@ -1638,6 +1677,24 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/view/mod.rs: pub fn node_span(root: &GreenNode, target: &GreenNode) -> Option<Range<u32>> {
 - src/view/mod.rs: pub fn child_span(node: &GreenNode, n: usize) -> Option<Range<u32>> {
 - src/view/mod.rs: pub trait TreeView<'t> {
+- src/view/red.rs: pub struct RedNode {
+- src/view/red.rs: pub fn new(tree: &Arc<GreenNode>) -> Self {
+- src/view/red.rs: pub fn green(&self) -> &Arc<GreenNode> {
+- src/view/red.rs: pub fn kind(&self) -> crate::NodeKind {
+- src/view/red.rs: pub fn index(&self) -> usize {
+- src/view/red.rs: pub fn offset(&self) -> u32 {
+- src/view/red.rs: pub fn text_len(&self) -> u32 {
+- src/view/red.rs: pub fn span(&self) -> Range<u32> {
+- src/view/red.rs: pub fn has_error(&self) -> bool {
+- src/view/red.rs: pub fn is_error(&self) -> bool {
+- src/view/red.rs: pub fn is_missing(&self) -> bool {
+- src/view/red.rs: pub fn parent(&self) -> Option<RedNode> {
+- src/view/red.rs: pub fn child(&self, i: usize) -> Option<RedNode> {
+- src/view/red.rs: pub fn children(&self) -> impl Iterator<Item = RedNode> + '_ {
+- src/view/red.rs: pub fn next_sibling(&self) -> Option<RedNode> {
+- src/view/red.rs: pub fn prev_sibling(&self) -> Option<RedNode> {
+- src/view/red.rs: pub fn tokens(&self) -> impl Iterator<Item = (crate::TokenKind, Range<u32>)> + '_ {
+- src/view/red.rs: pub fn cursor(&self) -> crate::view::GreenCursor<'_> {
 - src/view/visit.rs: pub trait Visitor {
 - src/view/visit.rs: pub fn visit<V: Visitor + ?Sized>(root: &Arc<GreenNode>, visitor: &mut V) -> ControlFlow<()> {
 
