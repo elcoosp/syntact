@@ -11,6 +11,8 @@
 //! set — the §7.4 expected-set extraction, consumed by the oracle's
 //! diagnostics.
 
+use std::collections::BTreeMap;
+
 use crate::automaton::{Action, Automaton, StateId};
 use crate::lower::Look;
 
@@ -66,6 +68,83 @@ fn rejected(
     }
 }
 
+/// Per-state decision counts recorded by [`parse_traced`] (the §6.2
+/// corpus-profile seam): how many times the machine sat in each state
+/// and consulted its action table — one decision per loop iteration,
+/// including the decision a rejection stops at. Counts accumulate
+/// across runs that share a recorder, so a whole corpus can profile
+/// into one recorder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateVisits {
+    /// Decisions per state id (the automaton's discovery-order id).
+    counts: BTreeMap<u32, u64>,
+    /// Whether the recorder stores anything: the disabled mode keeps
+    /// the plain [`parse`] path allocation-free.
+    recording: bool,
+}
+
+impl StateVisits {
+    /// A recording recorder (the corpus-profile mode).
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            counts: BTreeMap::new(),
+            recording: true,
+        }
+    }
+
+    /// A recorder that stores nothing (the plain [`parse`] path).
+    #[must_use]
+    pub fn disabled() -> Self {
+        Self {
+            counts: BTreeMap::new(),
+            recording: false,
+        }
+    }
+
+    /// The decisions recorded at `state` (0 when none).
+    #[must_use]
+    pub fn get(&self, state: u32) -> u64 {
+        self.counts.get(&state).copied().unwrap_or(0)
+    }
+
+    /// The recorded `(state, decisions)` pairs, ascending by state.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+        self.counts.iter().map(|(state, count)| (*state, *count))
+    }
+
+    /// One more decision at `state` (a no-op when disabled).
+    fn record(&mut self, state: StateId) {
+        if self.recording {
+            *self.counts.entry(state.0).or_insert(0) += 1;
+        }
+    }
+}
+
+impl Default for StateVisits {
+    /// A recording recorder — recording is the struct's purpose; the
+    /// machine's own hot path constructs [`StateVisits::disabled`]
+    /// explicitly.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Run the table-driven LR(1) machine with per-state decision
+/// recording: the outcome is exactly [`parse`]'s, and every decision
+/// the machine makes per visited state lands in `visits` — the
+/// recorder is the call's second output channel, so the outcome may be
+/// dropped when only the trace matters. Deterministic and total like
+/// [`parse`] — the same `(automaton, tokens)` pair always yields the
+/// same outcome and the same counts.
+pub fn parse_traced(
+    automaton: &Automaton,
+    tokens: &[Look],
+    visits: &mut StateVisits,
+) -> ParseOutcome {
+    run(automaton, tokens, visits)
+}
+
 /// Run the table-driven LR(1) machine over `tokens` (a scanner feed
 /// mapped into the automaton's [`Look`] alphabet, pseudo-EOF excluded —
 /// the machine appends it itself).
@@ -79,6 +158,12 @@ fn rejected(
 /// posture (§7.5) applied to the runtime.
 #[must_use]
 pub fn parse(automaton: &Automaton, tokens: &[Look]) -> ParseOutcome {
+    run(automaton, tokens, &mut StateVisits::disabled())
+}
+
+/// The shared machine loop: [`parse`] and [`parse_traced`] differ only
+/// in the recorder they pass.
+fn run(automaton: &Automaton, tokens: &[Look], visits: &mut StateVisits) -> ParseOutcome {
     let feed_len = u64::try_from(tokens.len()).unwrap_or(u64::MAX);
     let states = u64::try_from(automaton.states.len()).unwrap_or(u64::MAX);
     let productions = u64::try_from(automaton.lowered.productions.len()).unwrap_or(u64::MAX);
@@ -112,6 +197,10 @@ pub fn parse(automaton: &Automaton, tokens: &[Look]) -> ParseOutcome {
             return rejected(automaton, automaton.start, cursor, shifts, reduces);
         };
         let look = tokens.get(cursor).copied().unwrap_or(Look::EOF);
+        // One decision per iteration: the machine sat in `state` and
+        // consults its action table for the current lookahead (the
+        // recorder keeps the §6.2 conflict-density seam measurable).
+        visits.record(state);
         let Some(action) = automaton.action(state, look).copied() else {
             return rejected(automaton, state, cursor, shifts, reduces);
         };
