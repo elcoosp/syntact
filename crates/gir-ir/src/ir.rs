@@ -448,8 +448,10 @@ impl Grammar {
         Ok(())
     }
 
-    /// Rules not reachable from the start rule (analysis input; codegen
-    /// skips them with a warning).
+    /// Rules not reachable from the start rule (analysis input: the
+    /// §6.2 determinism report flags them `reachable=false` — they
+    /// never ship in a parser, and no codegen pass consumes this list
+    /// directly; lowering works on what it is handed).
     ///
     /// # Panics
     /// When the rule count exceeds `u32::MAX` (index-space exhaustion).
