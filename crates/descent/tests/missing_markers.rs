@@ -42,6 +42,7 @@ fn pair_desc() -> Desc {
             sync: vec![COMMA],
             insert: Vec::new(),
             fragile: false,
+            margin: None,
             mode_hook: None,
         }],
         exprs: vec![],
