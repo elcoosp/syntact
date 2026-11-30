@@ -363,6 +363,8 @@ fn hand_built_doc_renders_and_reloads() {
             extensions: vec![],
             unicode: false,
             dialects: vec![],
+            ir_min: None,
+            ir_max: None,
             span: ByteSpan::default(),
         },
         tokens: vec![],
