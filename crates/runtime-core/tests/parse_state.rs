@@ -91,6 +91,8 @@ fn empty_nodes_stay_unstamped() {
 #[test]
 fn equality_ignores_parse_state() {
     let make = |state| GreenNode {
+        error_cost: 0,
+        has_changes: false,
         kind: 3,
         text_len: 2,
         has_error: false,
