@@ -1,0 +1,32 @@
+# ini conformance corpus (the §11.3 coverage snapshot's ini rows)
+=== settings
+tolerated 0
+---
+a = 1
+b = two words
+=== section
+tolerated 0
+---
+[core]
+name = syntact
+verbose = true
+=== comments
+tolerated 0
+---
+; leading
+# hash too
+a = 1 ; trailing
+=== dotted
+tolerated 0
+---
+[a.b.c]
+x = 1
+=== missing-key
+tolerated 1
+---
+= 1
+=== unterminated-header
+tolerated 1
+---
+[section
+x = 1
