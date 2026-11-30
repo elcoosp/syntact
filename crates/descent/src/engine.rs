@@ -198,23 +198,35 @@ impl Engine<'_, '_, '_> {
     /// sync set does not protect — consuming it keeps every error making
     /// forward progress) or, for a missing mandatory item (EOF, or an
     /// enclosing closer the sync set protects), the §7.5 marker: the
-    /// item becomes a zero-width [`MISSING_KIND`] token with an empty
-    /// span at `prev_token_end` — biome/ruff's missing-marker
-    /// convention, no empty ERROR region. The §7.5 site rides along in
-    /// both arms: severity, the provenance, and the mismatch-point
-    /// expectation captured before anything is consumed.
+    /// item becomes a zero-width token with an empty span at
+    /// `prev_token_end` — biome/ruff's missing-marker convention, no
+    /// empty ERROR region. The marker's kind is the declared insertion
+    /// set's business (§5.4 row 2 / §5.3's `insert=[…]`): the first
+    /// declared candidate materializes as a *typed* zero-width token (a
+    /// missing `true`, not an opaque sentinel; author order = priority),
+    /// and an empty declaration keeps the generic [`MISSING_KIND`] —
+    /// byte-identical to the pre-declaration behavior. The §7.5 site
+    /// rides along in both arms: severity, the provenance, and the
+    /// mismatch-point expectation captured before anything is consumed.
     ///
     /// Auto-cold (roadmap §5.4 row 5's default column / §2.1's OXC
     /// discipline: error paths are annotated `#[cold]` with no
     /// grammar annotation required).
     #[cold]
-    fn recover(&mut self, sync: &[u16], depth_budget: &mut u32) {
+    fn recover(&mut self, sync: &[u16], insert: &[u16], depth_budget: &mut u32) {
         let at_eof = self.feed.get(self.pos).is_none();
         let expected = self.expected_here;
         self.run.errors += 1;
+        // The declared candidate the missing-item arm would materialize
+        // (author order = priority); `None` keeps the generic sentinel.
+        let declared = insert.first().copied();
         self.run.error_sites.push(ErrorSite {
             severity: Severity::Error,
-            provenance: RepairProvenance::SyncResync,
+            provenance: if declared.is_some() {
+                RepairProvenance::DeclaredInsert
+            } else {
+                RepairProvenance::SyncResync
+            },
             expected,
             at_eof,
         });
@@ -238,13 +250,13 @@ impl Engine<'_, '_, '_> {
                 // protected closer (or to EOF) stays open for the next
                 // real `bump`'s [`Engine::fill_trivia`] — and the
                 // enclosing `Rep` still breaks on the zero-progress
-                // iteration.
+                // iteration. A declared candidate materializes as its
+                // own kind (the §5.4 row 2 declared list wins over the
+                // opaque sentinel).
                 let at = self.last_end;
-                self.run.events.push(Event::Token {
-                    kind: MISSING_KIND,
-                    n_raw: 1,
-                });
-                self.run.tokens.push((MISSING_KIND, at..at));
+                let kind = declared.unwrap_or(MISSING_KIND);
+                self.run.events.push(Event::Token { kind, n_raw: 1 });
+                self.run.tokens.push((kind, at..at));
             }
         }
         *depth_budget = depth_budget.saturating_sub(1);
@@ -411,6 +423,7 @@ impl Engine<'_, '_, '_> {
         let kind = rule.node_kind;
         let hook = rule.mode_hook;
         let sync = &rule.sync;
+        let insert = &rule.insert;
         let body = &rule.body;
         if let Some(mode) = hook {
             self.run.modes.push(ModeCrossing {
@@ -432,7 +445,7 @@ impl Engine<'_, '_, '_> {
             // failure (e.g. the trailing Rep iteration at EOF) closes the
             // empty node silently — nothing to recover from.
             if self.pos != start_pos || self.run.events.len() > start_events + 1 {
-                self.recover(sync, &mut budget);
+                self.recover(sync, insert, &mut budget);
             }
         }
         self.run.events.push(Event::Finish);
@@ -467,7 +480,7 @@ impl Engine<'_, '_, '_> {
                 if !self.pat(&Pat::Tok(close), &[]) {
                     // Unterminated group: error region inside the group.
                     let mut budget: u32 = 4;
-                    self.recover(&[], &mut budget);
+                    self.recover(&[], &[], &mut budget);
                 }
             } else if !self.climb_primary(table) {
                 self.reset(mark);
@@ -501,7 +514,7 @@ impl Engine<'_, '_, '_> {
                 if !self.pratt_climb(table, infix.rbp) {
                     // Dangling operator: error region inside the node.
                     let mut budget: u32 = 4;
-                    self.recover(&[], &mut budget);
+                    self.recover(&[], &[], &mut budget);
                 }
                 self.run.events.push(Event::Finish);
             } else if let Some(postfix) = table
