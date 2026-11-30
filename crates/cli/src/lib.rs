@@ -13,8 +13,10 @@
 //!   print the per-stage stats; with `-o <DIR>`, emit a standalone,
 //!   compiling Rust parser crate (the codegen-rust descent backend,
 //!   issue 045 / roadmap §6.1 pass 12 / §12.3 P0 "compiling crate" row).
-//! - `conflicts <GRAMMAR.gir>` — the determinism report: per-rule
-//!   backend classification plus every LL(1) conflict site.
+//! - `conflicts <GRAMMAR.gir> [FILES…]` — the determinism report:
+//!   per-rule backend classification plus every LL(1) conflict site;
+//!   with corpus documents, the §6.2 ambiguity heatmap (per-rule
+//!   conflict density over the corpus profile) rides along.
 //! - `conformance <FILES…> [--pack <PACK>]` — run documents through a
 //!   registered pack (default `json`) and gate byte-faithfulness
 //!   (`render(parse(x)) == x`).
@@ -104,10 +106,17 @@ pub enum Command {
         out: Option<String>,
     },
     /// Print the determinism report: per-rule backends + conflict sites.
+    /// With corpus documents, the §6.2 ambiguity heatmap rides along:
+    /// per-rule conflict density over the corpus profile (the table
+    /// driver's conflict-state decisions per document).
     Conflicts {
         /// The .gir grammar file.
         #[arg(value_name = "GRAMMAR")]
         grammar: String,
+        /// Corpus documents to profile the conflict regions over
+        /// (optional; each is scanned into the table machine's feed).
+        #[arg(value_name = "FILES", num_args = 0..)]
+        files: Vec<String>,
     },
     /// Run documents through a registered pack and gate
     /// byte-faithfulness.
@@ -297,7 +306,7 @@ where
     Ok(match cli.command {
         Command::Check { file, pack } => cmd_check(&file, pack.as_deref()),
         Command::Build { grammar, out } => cmd_build(&grammar, out.as_deref()),
-        Command::Conflicts { grammar } => cmd_conflicts(&grammar),
+        Command::Conflicts { grammar, files } => cmd_conflicts(&grammar, &files),
         Command::Conformance { files, pack } => cmd_conformance(&files, pack.as_deref()),
         Command::Metrics { json } => cmd_metrics(json),
         Command::Packs => cmd_packs(),
@@ -888,7 +897,7 @@ fn cmd_build(grammar_path: &str, out: Option<&str>) -> i32 {
     OK
 }
 
-fn cmd_conflicts(grammar_path: &str) -> i32 {
+fn cmd_conflicts(grammar_path: &str, files: &[String]) -> i32 {
     let Ok(text) = read_input(grammar_path) else {
         return USAGE;
     };
@@ -900,6 +909,23 @@ fn cmd_conflicts(grammar_path: &str) -> i32 {
     let automaton = lr_shadow::Automaton::build(&grammar);
     let report = gir_analysis::DeterminismReport::compute_with_ambiguities(&grammar, &automaton);
     print!("{report}");
+
+    // The §6.2 ambiguity heatmap rides the corpus when documents are
+    // given: per-rule conflict density over the corpus profile (the
+    // table driver's conflict-state decisions, attributed to rules).
+    if !files.is_empty() {
+        match conflicts_profile(&grammar, &automaton, files) {
+            Ok(profile) => {
+                let heatmap = gir_analysis::AmbiguityHeatmap::compute(&report, &grammar, &profile);
+                print!("{heatmap}");
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                return USAGE;
+            }
+        }
+    }
+
     let islands = report
         .ambiguities
         .iter()
@@ -915,6 +941,39 @@ fn cmd_conflicts(grammar_path: &str) -> i32 {
         println!("table fallback present");
         FAIL
     }
+}
+
+/// The corpus profile behind `conflicts`' heatmap: every document
+/// scanned into the table machine's feed (one `Look` per non-trivia
+/// token; scanning stops at the first unmatched character, so the
+/// machine sees the prefix up to it) and run through
+/// [`lr_shadow::driver`], the backend that parses conflicting grammars —
+/// the descent lowering refuses them.
+fn conflicts_profile(
+    grammar: &Grammar,
+    automaton: &lr_shadow::Automaton,
+    files: &[String],
+) -> Result<gir_analysis::ConflictProfile, String> {
+    let scanner = lexgen::compile(grammar).map_err(|error| format!("lexer refused: {error}"))?;
+    let mut feeds: Vec<Vec<lr_shadow::Look>> = Vec::with_capacity(files.len());
+    for file in files {
+        let Ok(text) = read_input(file) else {
+            return Err(format!("{file}: unreadable"));
+        };
+        let mut feed: Vec<lr_shadow::Look> = Vec::new();
+        for lexeme in scanner.scan(&text) {
+            match lexeme {
+                lexgen::Lexeme::Token { kind, trivia, .. } => {
+                    if !trivia {
+                        feed.push(lr_shadow::Look::token(gir_ir::TokenId(kind)));
+                    }
+                }
+                lexgen::Lexeme::Error { .. } => break,
+            }
+        }
+        feeds.push(feed);
+    }
+    Ok(gir_analysis::heatmap::profile(automaton, &feeds))
 }
 
 fn cmd_conformance(files: &[String], pack: Option<&str>) -> i32 {
