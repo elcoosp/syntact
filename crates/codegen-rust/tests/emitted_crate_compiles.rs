@@ -203,3 +203,80 @@ fn emitted_crate_compiles_and_matches_engine() {
         "emitted crate `cargo test` failed (see output above)"
     );
 }
+
+/// A grammar with one `cold="true"` rule (roadmap §5.4 row 5): the
+/// emitted parser places `#[cold]` on that rule's function and on the
+/// recovery functions (the auto-cold default).
+const COLD_GRAMMAR: &str = r#"
+language "s" version="1.0.0" extension="s"
+
+tokens {
+    open  kind=lit "("
+    close kind=lit ")"
+    x     kind=lit "x"
+    end   kind=lit "$"
+    ws    kind=re "[ \t\r\n]+" trivia="true"
+}
+
+grammar {
+    outer node="true" kind=seq group end
+    group node="true" cold="true" kind=seq open inner close
+    inner node="true" kind=alt x group
+}
+"#;
+
+/// The §5.4 row-5 compile gate: the cold-annotated emission — `#[cold]`
+/// placement on the annotated rule's `fn rule_<n>` plus the auto-cold
+/// `recover`/`recover_step` — builds clean as a standalone crate.
+#[test]
+fn cold_annotated_crate_compiles() {
+    let ws = workspace_root();
+    let dir = ws.join("target").join("codegen").join("cold_rules");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create emit dir");
+
+    let grammar = load_grammar(COLD_GRAMMAR).expect("gate fixture loads");
+    let lowered = lower(&grammar).expect("lowers");
+    let scanner = lexgen::compile(&grammar).expect("lexes");
+    let crate_ = emit_crate(&lowered, &scanner, "s", "1.0.0").expect("emits");
+    for file in &crate_.files {
+        let path = dir.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("dirs");
+        }
+        std::fs::write(&path, &file.contents).expect("write emitted file");
+    }
+
+    // The placement contract, straight from the written source: the
+    // annotated rule's fn carries `#[cold]`, the recovery fns do too,
+    // and the un-annotated rules stay warm.
+    let parser = std::fs::read_to_string(dir.join("src/parser.rs")).expect("parser emitted");
+    let cold_rules = parser.matches("#[cold]\n    fn rule_").count();
+    assert_eq!(
+        cold_rules, 1,
+        "exactly one annotated rule, parser:\n{parser}"
+    );
+    assert!(
+        parser.contains("#[cold]\n    fn recover("),
+        "auto-cold recover"
+    );
+    assert!(
+        parser.contains("#[cold]\n    fn recover_step("),
+        "auto-cold recover_step"
+    );
+
+    if std::env::var("CI_SKIP_CODEGEN_COMPILE").is_ok() {
+        eprintln!("CI_SKIP_CODEGEN_COMPILE set — skipping cargo build on emitted crate");
+        return;
+    }
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let status = Command::new(cargo)
+        .arg("build")
+        .current_dir(&dir)
+        .status()
+        .expect("cargo build on emitted cold crate");
+    assert!(
+        status.success(),
+        "cold-annotated emitted crate failed to build"
+    );
+}
