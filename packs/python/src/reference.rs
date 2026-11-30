@@ -9,6 +9,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use runtime_core::ERROR_KIND;
+use runtime_core::diagnostic::{ErrorDetail, ExpectedToken, RepairProvenance, Severity};
 use runtime_core::events::{self, Event};
 use runtime_core::input::Source;
 use runtime_core::sink::{TriviaRecord, drive_sink};
@@ -18,9 +19,15 @@ use crate::kinds;
 use crate::node_kinds_ext;
 use crate::token_kinds as tk;
 
-/// Diagnostic side-table index meaning "syntax error" — the only message
-/// the v0 reference parser emits (resolved by [`error_message`]).
+/// Diagnostic side-table index for the generic "syntax error" message —
+/// sites with no precise expectation (resolved by [`error_message`]).
 pub const DIAG_SYNTAX: u32 = 0;
+/// Diagnostic index for the pack's resync funnel: the sync-set
+/// boundaries are what the enclosing context accepts next.
+pub const DIAG_RESYNC: u32 = 1;
+/// Diagnostic index for the progress-forcing byte skip: nothing
+/// precise is expected, the provenance is the step-skip layer.
+pub const DIAG_FORCE: u32 = 2;
 
 /// Maximum nesting depth the recursive-descent parser will follow
 /// (paren/list cycles `parse_expr_bp → atom → parse_paren/parse_list →
@@ -31,13 +38,74 @@ pub const DIAG_SYNTAX: u32 = 0;
 /// pyramids) are a classic stack-smash `DoS` and MUST NOT reach the stack.
 pub const MAX_DEPTH: usize = 512;
 
-/// Resolve a diagnostic side-table index to its message text.
+/// The §7.5 per-site diagnostics (roadmap §7.5: "every error event
+/// carries the expected set … rendered \"expected one of `;`, `}`, end
+/// of input\" — biome's `expected_token_any` format), a severity, and
+/// repair provenance"). Index `N` documents the diagnostic with
+/// side-table index `N`; [`error_message`] resolves the display text
+/// and [`error_detail`] hands out the structured form.
+pub static DIAG_DETAILS: &[ErrorDetail] = &[
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[],
+        at_eof: false,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error — expected one of `end of line`, `)`, `]`, `}`, `#`, end of input",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[
+            ExpectedToken {
+                kind: tk::NEWLINE,
+                display: "end of line",
+            },
+            ExpectedToken {
+                kind: tk::RPAREN,
+                display: ")",
+            },
+            ExpectedToken {
+                kind: tk::RBRACKET,
+                display: "]",
+            },
+            ExpectedToken {
+                kind: tk::RBRACE,
+                display: "}",
+            },
+            ExpectedToken {
+                kind: tk::COMMENT,
+                display: "#",
+            },
+        ],
+        at_eof: true,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error",
+        severity: Severity::Error,
+        provenance: RepairProvenance::RecoverStep,
+        expected: &[],
+        at_eof: false,
+    },
+];
+
+/// Resolve a diagnostic side-table index to its message text (the
+/// §7.5 enriched text when the site carries an expected set).
 #[must_use]
 pub fn error_message(diag: u32) -> &'static str {
-    match diag {
-        DIAG_SYNTAX => "syntax error",
-        _ => "unknown diagnostic",
-    }
+    DIAG_DETAILS
+        .get(diag as usize)
+        .map_or("unknown diagnostic", |detail| detail.message)
+}
+
+/// Resolve a diagnostic side-table index to its structured §7.5 detail
+/// (severity, repair provenance, expected set).
+#[must_use]
+pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
+    DIAG_DETAILS.get(diag as usize)
 }
 
 /// Parse Python-subset source into the raw event stream:
@@ -252,9 +320,9 @@ impl<'s> Parser<'s> {
     /// a newline, a bracket closer, or a comment; those boundaries stay
     /// for the structural loops to consume (progress is guaranteed by
     /// the caller consuming the boundary or by the loop guards).
-    fn fail_skip(&mut self, start: u32, consume_stray: bool) {
+    fn fail_skip(&mut self, start: u32, consume_stray: bool, diag: u32) {
         self.errors += 1;
-        self.events.push(Event::Error { diag: DIAG_SYNTAX });
+        self.events.push(Event::Error { diag });
         self.events.push(Event::Start {
             kind: ERROR_KIND,
             forward_parent: None,
@@ -286,7 +354,7 @@ impl<'s> Parser<'s> {
     /// Zero-width tolerated error (inconsistent dedent, empty suite).
     fn error_zero_width(&mut self) {
         self.errors += 1;
-        self.events.push(Event::Error { diag: DIAG_SYNTAX });
+        self.events.push(Event::Error { diag: DIAG_FORCE });
         self.events.push(Event::Start {
             kind: ERROR_KIND,
             forward_parent: None,
@@ -303,7 +371,7 @@ impl<'s> Parser<'s> {
         }
         self.pos += 1;
         self.errors += 1;
-        self.events.push(Event::Error { diag: DIAG_SYNTAX });
+        self.events.push(Event::Error { diag: DIAG_FORCE });
         self.events.push(Event::Start {
             kind: ERROR_KIND,
             forward_parent: None,
@@ -681,7 +749,7 @@ impl<'s> Parser<'s> {
         } else {
             // A decorator with no def/class behind it: tolerated error.
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -721,7 +789,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_suite();
         self.skip_trivia();
@@ -750,7 +818,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::NAME, n);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.skip_trivia();
             }
@@ -758,7 +826,7 @@ impl<'s> Parser<'s> {
                 self.bump(tk::COLON, 1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             self.parse_suite();
             self.events.push(Event::Finish);
@@ -823,7 +891,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_suite();
         self.events.push(Event::Finish);
@@ -842,7 +910,7 @@ impl<'s> Parser<'s> {
             self.parse_for();
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -863,7 +931,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_suite();
         self.events.push(Event::Finish);
@@ -903,7 +971,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_suite();
         self.events.push(Event::Finish);
@@ -993,7 +1061,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_suite();
     }
@@ -1014,7 +1082,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::COLON, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.parse_suite();
                 self.events.push(Event::Finish);
@@ -1031,7 +1099,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::COLON, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.parse_suite();
                 self.events.push(Event::Finish);
@@ -1049,7 +1117,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_suite();
     }
@@ -1095,14 +1163,14 @@ impl<'s> Parser<'s> {
             }
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.skip_trivia();
         if self.peek() == Some(b':') {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_suite();
         self.parse_if_tail(); // for … else
@@ -1121,7 +1189,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::NAME, name_len);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.skip_trivia();
         if self.peek() == Some(b'(') {
@@ -1129,7 +1197,7 @@ impl<'s> Parser<'s> {
             self.parse_params();
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.skip_trivia();
         if self.peek() == Some(b'-') && self.at(1) == Some(b'>') {
@@ -1142,7 +1210,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_suite();
         self.events.push(Event::Finish);
@@ -1180,7 +1248,7 @@ impl<'s> Parser<'s> {
                             break;
                         }
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     } else {
                         self.bump(tk::NAME, name_len);
                         self.parse_param_annotation();
@@ -1205,7 +1273,7 @@ impl<'s> Parser<'s> {
             self.bump_bracket(tk::RPAREN, 1, false);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.events.push(Event::Finish);
     }
@@ -1232,7 +1300,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::NAME, name_len);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.skip_trivia();
         if self.peek() == Some(b'(') {
@@ -1244,7 +1312,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::COLON, 1);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.parse_suite();
         self.events.push(Event::Finish);
@@ -1270,7 +1338,7 @@ impl<'s> Parser<'s> {
         } else if !self.at_line_end() {
             // Garbage before the newline: one error, then the line ends.
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
             self.skip_trivia();
             if self.peek() == Some(b'\n') {
                 self.bump_newline();
@@ -1347,7 +1415,7 @@ impl<'s> Parser<'s> {
                 let n = self.scan_name_len();
                 if n == 0 {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                     break;
                 }
                 self.bump(tk::NAME, n);
@@ -1418,7 +1486,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::NAME, n);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             }
             self.events.push(Event::Finish);
@@ -1458,13 +1526,13 @@ impl<'s> Parser<'s> {
                     self.bump(tk::NAME, n);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                     break;
                 }
             }
         } else if dots == 0 {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -1474,7 +1542,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::NAME, n);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
             return;
         }
         while self.peek() == Some(b'.') {
@@ -1485,7 +1553,7 @@ impl<'s> Parser<'s> {
                 self.bump(tk::NAME, n);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
                 break;
             }
         }
@@ -1504,7 +1572,7 @@ impl<'s> Parser<'s> {
             self.bump_kw("import");
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.skip_trivia();
         if self.peek() == Some(b'*') {
@@ -1521,7 +1589,7 @@ impl<'s> Parser<'s> {
                 }
                 if self.peek().is_none() {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                     break;
                 }
                 self.events.push(Event::Start {
@@ -1533,7 +1601,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::NAME, n);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.skip_trivia();
                 if self.peek_kw("as") {
@@ -1558,7 +1626,7 @@ impl<'s> Parser<'s> {
                     self.bump_bracket(tk::RPAREN, 1, false);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             }
         }
@@ -1749,7 +1817,7 @@ impl<'s> Parser<'s> {
     fn parse_expr_bp(&mut self, min_bp: u8) {
         if self.nest_depth >= MAX_DEPTH {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
             return;
         }
         self.nest_depth += 1;
@@ -1787,7 +1855,7 @@ impl<'s> Parser<'s> {
                 self.parse_expr_bp(0);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             self.wrap_node(mark, kinds::CONDITIONAL);
         }
@@ -1878,7 +1946,7 @@ impl<'s> Parser<'s> {
                         self.bump_bracket(tk::RBRACKET, 1, false);
                     } else {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     }
                     self.wrap_node(mark, kinds::SUBSCRIPT);
                 }
@@ -1890,7 +1958,7 @@ impl<'s> Parser<'s> {
                         self.bump(tk::NAME, n);
                     } else {
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     }
                     self.wrap_node(mark, kinds::ATTRIBUTE);
                 }
@@ -1950,7 +2018,7 @@ impl<'s> Parser<'s> {
             self.bump_bracket(tk::RPAREN, 1, false);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -1980,7 +2048,7 @@ impl<'s> Parser<'s> {
                 let n = self.scan_name_len();
                 if n == 0 {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                     break;
                 }
                 self.bump(tk::NAME, n);
@@ -2004,7 +2072,7 @@ impl<'s> Parser<'s> {
             self.parse_expr_bp(0);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.wrap_node(mark, node_kinds_ext::LAMBDA);
     }
@@ -2205,7 +2273,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::NUMBER, n);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
             }
             Some(b'"' | b'\'') => {
@@ -2217,7 +2285,7 @@ impl<'s> Parser<'s> {
             Some(b'{') => self.parse_dict_or_set(),
             _ => {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
         }
     }
@@ -2255,7 +2323,7 @@ impl<'s> Parser<'s> {
         self.pos += prefix_len;
         let Some(quote) = self.peek() else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
             return;
         };
         let triple = self.at(1) == Some(quote) && self.at(2) == Some(quote);
@@ -2267,7 +2335,7 @@ impl<'s> Parser<'s> {
         } else {
             // Unterminated: error over the rest of the line.
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -2373,7 +2441,7 @@ impl<'s> Parser<'s> {
                     self.bump(tk::RBRACE, 1);
                 } else {
                     let start = self.pos;
-                    self.fail_skip(start, true);
+                    self.fail_skip(start, true, DIAG_RESYNC);
                 }
                 self.depth = self.depth.saturating_sub(1);
                 continue;
@@ -2382,7 +2450,7 @@ impl<'s> Parser<'s> {
             // single-line f-string): one tolerated error; the line
             // machinery takes over from the boundary.
             let start = self.pos;
-            self.fail_skip(start, false);
+            self.fail_skip(start, false, DIAG_RESYNC);
             self.events.push(Event::Finish);
             return;
         }
@@ -2392,7 +2460,7 @@ impl<'s> Parser<'s> {
     fn parse_paren(&mut self) {
         if self.nest_depth >= MAX_DEPTH {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
             return;
         }
         self.nest_depth += 1;
@@ -2432,7 +2500,7 @@ impl<'s> Parser<'s> {
             self.bump_bracket(tk::RPAREN, 1, false);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
     }
 
@@ -2440,7 +2508,7 @@ impl<'s> Parser<'s> {
     fn parse_list(&mut self) {
         if self.nest_depth >= MAX_DEPTH {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
             return;
         }
         self.nest_depth += 1;
@@ -2475,7 +2543,7 @@ impl<'s> Parser<'s> {
             self.bump_bracket(tk::RBRACKET, 1, false);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.wrap_node(mark, kinds::LIST);
     }
@@ -2524,7 +2592,7 @@ impl<'s> Parser<'s> {
                     } else {
                         // A colon-less entry in a dict display: tolerated.
                         let start = self.pos;
-                        self.fail_skip(start, true);
+                        self.fail_skip(start, true, DIAG_RESYNC);
                     }
                 }
                 self.skip_trivia();
@@ -2534,7 +2602,7 @@ impl<'s> Parser<'s> {
             self.bump_bracket(tk::RBRACE, 1, false);
         } else {
             let start = self.pos;
-            self.fail_skip(start, true);
+            self.fail_skip(start, true, DIAG_RESYNC);
         }
         self.wrap_node(mark, if is_dict { kinds::DICT } else { kinds::SET });
     }
@@ -2558,7 +2626,7 @@ impl<'s> Parser<'s> {
                 self.parse_expr_bp(1);
             } else {
                 let start = self.pos;
-                self.fail_skip(start, true);
+                self.fail_skip(start, true, DIAG_RESYNC);
             }
             self.skip_trivia();
             while self.peek_kw("if") {
