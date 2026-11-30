@@ -157,6 +157,19 @@ pub enum Rejection {
     /// region tree and parses the region fresh. The returned stream is
     /// unchanged (the issue 030 equivalence gate).
     FragileRegion,
+    /// The edit's window intrudes into the region's recorded lookahead
+    /// margin (§7.7 step 4's lezer predicate, §5.4 row 3's `margin`
+    /// annotation): the region's parse peeked past its own tokens, the
+    /// peeked bytes just changed, so a reparse of the region could
+    /// produce a different shape — reuse requires `end +
+    /// recorded_lookahead_margin < fragment.to`, and the edit broke
+    /// exactly that invariant. The reuse credit is refused (hit/reuse
+    /// counters zeroed) and the returned stream stays fresh-lex-
+    /// identical (the issue 030 equivalence gate): the caller drops the
+    /// old region tree and parses the region fresh. An edit beyond the
+    /// recorded margin leaves the peeked bytes untouched and the gate
+    /// adds nothing.
+    LookaheadMargin,
 }
 
 /// The engine's product: the new token stream, the stats, and the
@@ -479,6 +492,79 @@ impl Engine<'_> {
         );
         if old_fragile && outcome.rejection.is_none() {
             outcome.rejection = Some(Rejection::FragileRegion);
+            outcome.stats.fast_path_hits = 0;
+            outcome.stats.reused_tokens = 0;
+        }
+        outcome
+    }
+
+    /// The §7.7 lezer lookahead-margin predicate on the region seam
+    /// (§5.4 row 3's `margin` annotation, the row's remaining datum
+    /// after `@reuse`/`@fragile`/`context_key`). Two inputs ride from
+    /// the host's reuse bookkeeping, the lezer per-node record made
+    /// concrete:
+    ///
+    /// - `region_end` — one past the reused region's last consumed
+    ///   token (the subtree boundary the host reuses up to; for the
+    ///   whole-stream region gates that is the last token's end);
+    /// - `recorded_lookahead` — how many bytes past `region_end` the
+    ///   region's parse peeked without consuming (lezer's per-node
+    ///   recorded `lookAhead` prop, §2.8 — the conservative v0 reading
+    ///   of the rule's declared `margin=…` from `RuleDesc::margin` /
+    ///   the emitted crate's `RULE_MARGINS` table, which over-refuses
+    ///   only inside the declared window and is therefore sound).
+    ///
+    /// The reuse predicate is §7.7's "`end + recorded_lookahead_margin
+    /// < fragment.to`": the peeked window
+    /// `[region_end, region_end + recorded_lookahead)` must stay
+    /// untouched for the region's old stream to stand. An edit whose
+    /// window intrudes into it refuses the reuse credit
+    /// ([`Rejection::LookaheadMargin`], hit/reuse counters zeroed) —
+    /// the region's parse depended on bytes that just changed — while
+    /// the returned stream stays fresh-lex-identical (the issue 030
+    /// equivalence gate): the caller drops the old region tree and
+    /// parses the region fresh. The gate earns its keep exactly where
+    /// the token machinery cannot see the damage: a whitespace-only
+    /// edit inside the peeked gap leaves every token kind and span
+    /// intact (the margin-window fast path would credit it), but the
+    /// region's parse consumed those bytes as lookahead, so a reparse
+    /// could shape the region differently. The boundary convention
+    /// mirrors the engine's own damage classification: an edit that
+    /// only touches the window's left edge without entering it (the
+    /// convention that lets a token ending exactly at `edit.start`
+    /// survive) does not refuse. `recorded_lookahead == 0` is inert —
+    /// the gate adds nothing, byte for byte
+    /// [`Engine::incremental_edit_with_region`]'s outcome. An existing
+    /// [`Rejection::RegionSwitch`] stands (the stronger, more specific
+    /// predicate; the fragile gate's discipline).
+    #[must_use]
+    pub fn incremental_edit_with_region_margin(
+        &self,
+        old_source: &str,
+        old_tokens: &[(u16, Range<u32>)],
+        old_region: ContextHash,
+        edit: Edit,
+        brackets: &[(u16, u16)],
+        new_region: ContextHash,
+        region_end: u32,
+        recorded_lookahead: u32,
+    ) -> Outcome {
+        let mut outcome = self.incremental_edit_with_region(
+            old_source,
+            old_tokens,
+            old_region,
+            edit.clone(),
+            brackets,
+            new_region,
+        );
+        if recorded_lookahead == 0 || outcome.rejection.is_some() {
+            return outcome;
+        }
+        let edit = edit.normalize(old_source.len());
+        let edit_start = edit.start as u32;
+        let edit_end = edit.end as u32;
+        if edit_start < region_end.saturating_add(recorded_lookahead) && edit_end > region_end {
+            outcome.rejection = Some(Rejection::LookaheadMargin);
             outcome.stats.fast_path_hits = 0;
             outcome.stats.reused_tokens = 0;
         }
