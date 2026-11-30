@@ -725,6 +725,19 @@ impl GrammarBuilder {
         self
     }
 
+    /// Set the `fragile` annotation on a rule (roadmap §5.4 row 3 /
+    /// issue 030): a speculative-parse boundary — §7.7's `!is_fragile`
+    /// reuse predicate refuses incremental reuse for the rule's
+    /// subtrees, and the emitted crate exports the annotated kinds for
+    /// its hosts.
+    ///
+    /// # Panics
+    /// When `id` is out of bounds (not a declared rule).
+    pub fn set_fragile(&mut self, id: RuleId, fragile: bool) -> &mut Self {
+        self.rules[usize::try_from(id.0).expect("rule id in bounds")].fragile = fragile;
+        self
+    }
+
     /// Set the `list` annotation (separated-sugar origin) on a rule.
     ///
     /// # Panics
