@@ -154,6 +154,10 @@ name = "island"
 harness = false
 
 [[bench]]
+name = "ambiguity_heatmap"
+harness = false
+
+[[bench]]
 name = "downstream"
 harness = false
 
