@@ -89,26 +89,31 @@ impl GirDoc {
             // site could never fire), and the declared list wins over
             // the FOLLOW inference in `descent-lower`.
             if !rule.sync.is_empty() {
-                let mut tokens = Vec::with_capacity(rule.sync.len());
-                for name in &rule.sync {
-                    let id = builder.token_id(name).ok_or(SurfaceError::UnknownRef {
-                        name: name.clone(),
-                        span: rule.span,
-                    })?;
-                    if trivia_names.contains(name) {
-                        return Err(SurfaceError::Ir {
-                            span: rule.span,
-                            message: format!(
-                                "sync token `{name}` is trivia — the clean feed never carries it"
-                            ),
-                        });
-                    }
-                    tokens.push(id);
-                }
+                let tokens =
+                    resolve_clean_tokens(&rule.sync, &builder, &trivia_names, rule.span, "sync")?;
                 builder.add_sync(id, &tokens);
+            }
+            // Declared insertion candidates (roadmap §5.4 row 2 /
+            // §5.3's `insert=[true, false, null]`): the same clean-feed
+            // discipline — trivia never renders into the source, so a
+            // trivia marker could never fire. The declared list wins
+            // over the generic missing-marker default in the engine and
+            // the emitted parser.
+            if !rule.insert.is_empty() {
+                let tokens = resolve_clean_tokens(
+                    &rule.insert,
+                    &builder,
+                    &trivia_names,
+                    rule.span,
+                    "insert",
+                )?;
+                builder.set_insert(id, tokens);
             }
             if rule.cold {
                 builder.set_cold(id, true);
+            }
+            if rule.fragile {
+                builder.set_fragile(id, true);
             }
             if let Some(pratt) = rule.pratt {
                 builder.set_pratt(id, pratt);
@@ -186,6 +191,37 @@ fn resolve(name: &str, span: ByteSpan, builder: &GrammarBuilder) -> Result<Eleme
         name: name.to_owned(),
         span,
     })
+}
+
+/// Resolve a declared recovery token list (`sync=`/`insert=`) against
+/// the token table, rejecting trivia tokens (`what` names the
+/// annotation in the error message). Declaration order is preserved —
+/// for `insert=` it is the marker priority (the first candidate
+/// materializes).
+fn resolve_clean_tokens(
+    names: &[String],
+    builder: &GrammarBuilder,
+    trivia_names: &std::collections::HashSet<String>,
+    span: ByteSpan,
+    what: &str,
+) -> Result<Vec<TokenId>, SurfaceError> {
+    let mut tokens = Vec::with_capacity(names.len());
+    for name in names {
+        let id = builder.token_id(name).ok_or(SurfaceError::UnknownRef {
+            name: name.clone(),
+            span,
+        })?;
+        if trivia_names.contains(name) {
+            return Err(SurfaceError::Ir {
+                span,
+                message: format!(
+                    "{what} token `{name}` is trivia — the clean feed never carries it"
+                ),
+            });
+        }
+        tokens.push(id);
+    }
+    Ok(tokens)
 }
 
 fn wrap(marker: Marker, element: Element) -> Element {
