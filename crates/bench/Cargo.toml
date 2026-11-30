@@ -213,5 +213,13 @@ harness = false
 name = "red_cursor"
 harness = false
 
+[[bench]]
+name = "annotation_gate"
+harness = false
+
+[[bench]]
+name = "determinism_score"
+harness = false
+
 [lints]
 workspace = true
