@@ -169,6 +169,15 @@ pub struct RuleDecl {
     /// ADR-007): ambiguous regions in the rule's scope become GLR island
     /// candidates instead of table fallback.
     pub allow_ambiguous: bool,
+    /// Declared recovery sync tokens (`sync="tok,…"`, roadmap §5.4 row
+    /// 2 / §5.3's recovery block): the stop set the parser syncs on
+    /// inside this rule. Empty means the FOLLOW-derived default — the
+    /// declared list wins over the inference in `descent-lower`.
+    pub sync: Vec<String>,
+    /// Cold-path annotation (`cold="true"`, roadmap §5.4 row 5): the
+    /// emitted parser places `#[cold]` on the rule's function — the
+    /// OXC discipline (§2.1: error paths annotated `#[cold]`).
+    pub cold: bool,
     /// Pratt precedence hint (`lbp=`/`rbp=`/`assoc=` properties).
     pub pratt: Option<PrattHint>,
     /// The whole node span.
