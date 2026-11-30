@@ -79,8 +79,8 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-/// Serialize a response onto the wire: status line, fixed headers,
-/// `Content-Length`, `Connection: close`, body.
+/// Serialize a response onto the wire: status line, the response's
+/// content type, `Content-Length`, `Connection: close`, body.
 #[must_use]
 pub fn serialize_response(resp: &crate::Response) -> Vec<u8> {
     let reason = match resp.status {
@@ -92,9 +92,10 @@ pub fn serialize_response(resp: &crate::Response) -> Vec<u8> {
         _ => "Internal Server Error",
     };
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         resp.status,
         reason,
+        resp.content_type,
         resp.body.len()
     );
     let mut out = head.into_bytes();
@@ -146,10 +147,12 @@ impl Server {
             Ok(req) => route(&self.registry, self.max_body, &req),
             Err(ReqError::TooLarge) => crate::Response {
                 status: 413,
+                content_type: crate::JSON_CONTENT_TYPE,
                 body: "{\"error\":\"request body too large\"}".to_owned(),
             },
             Err(ReqError::BadRequest) => crate::Response {
                 status: 400,
+                content_type: crate::JSON_CONTENT_TYPE,
                 body: "{\"error\":\"malformed request\"}".to_owned(),
             },
         };
