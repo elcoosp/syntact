@@ -148,5 +148,26 @@ fn len32(source: &str) -> u32 {
     u32::try_from(source.len()).unwrap_or(u32::MAX)
 }
 
+/// The pack's [`Language`](runtime_core::language::Language) identity
+/// (roadmap §8's "traits (runtime-core)" sketch block): the trait face of
+/// this pack — the same lossless parse behind the typed seam, tagged with
+/// the runtime ABI it was built against.
+pub struct Markdown;
+
+impl runtime_core::language::Language for Markdown {
+    const NAME: &'static str = "markdown";
+    const ABI: runtime_core::language::AbiTag = runtime_core::language::AbiTag::RUNTIME;
+    type Green = std::sync::Arc<runtime_core::tree::GreenNode>;
+
+    fn parse(source: &str) -> Result<Self::Green, runtime_core::query::ParseFailure> {
+        crate::parse(source).map_err(runtime_core::query::ParseFailure::from)
+    }
+}
+
+/// §9.5's compile-time check ("pin `runtime-core` by semver + `AbiTag`
+/// (compile-time check)"): a pack tagged with a foreign ABI tag refuses
+/// to compile.
+const _: () = <Markdown as runtime_core::language::Pinned>::PIN;
+
 #[cfg(test)]
 mod tests;
