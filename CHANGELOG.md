@@ -6,6 +6,80 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The playground web UI — §9.3's local-first page over the parse service
+
+- **playground-server** + **bench** + **readme**: the roadmap's
+  *"Local-first web UI … The playground is also the project's
+  marketing surface"* (§9.3), first slice — grep-verified absent
+  before this change (issue 038 scoped the playground to the HTTP
+  parse service; `route` served only `GET /packs` and `POST /parse`,
+  `serialize_response` hardcoded `Content-Type: application/json`,
+  `GET /` was a 404, and the README's "web UI" row was aspiration —
+  no `text/html` anywhere in the crate). `GET /` now serves the
+  self-contained page (`ui::PAGE`): inline CSS and JS, no build step,
+  no external assets, responsive (grid collapses to one column on a
+  phone viewport), and the §9.3 pane set's first slice — source,
+  tokens, the CST with ERROR-node marks, and the recovery status —
+  over exactly the wire protocol the service already speaks (the
+  roster fills the pack picker from `GET /packs`; `POST /parse` fills
+  the panes; a pane the wire cannot fill — parse-state trace overlay,
+  lexer mode stack, query matcher, bench button — is not stubbed; it
+  appears when the service grows the endpoint that feeds it).
+  `Response` gains the `content_type` field it always needed
+  (`application/json` for the JSON routes, `text/html; charset=utf-8`
+  for the page) and `serialize_response` emits it — the wire was
+  previously wrong-by-omission for any non-JSON body. API snapshot
+  regenerated consciously (`ui` module, `PAGE`, the two content-type
+  consts, `Response::content_type`). Gates:
+  `crates/playground-server/tests/ui.rs` (200 + content type + `<!DOCTYPE
+  html>`, the pane markers, the page consumes `/packs` and `/parse` and
+  marks `error` nodes, self-containment — no `<script src=`, no
+  `<link`, no `https://`, inline `<style>`/`<script>` — JSON routes
+  keep their content type, wire carries the page content type, the
+  page serves over a real socket), criterion suite
+  `crates/bench/benches/playground_ui.rs` (`cargo bench -p bench
+  --bench playground_ui`: the page arm beside its serialization and
+  the JSON hand-off), README playground row updated to describe the
+  served page.
+
+### The forward-compat section contract — §5.1 principle 5's "unknown sections are warnings" half
+
+- **gir-syntax** + **cli** + **importer** + **lsp**: the roadmap's
+  *"Versioned + feature-gated. … unknown annotations are errors,
+  unknown sections are warnings (forward-compat)"* principle, section
+  half — issue 004's loader refused every top-level node outside
+  `language`/`tokens`/`grammar` (`SurfaceError::UnknownSection`), the
+  opposite of the contract: a package authored against a newer schema
+  revision — §5.2's `manifest`/`scanner`/`recovery`/`incremental`/
+  `indexing`/`queries` sections, consumed by a later compiler — could
+  not load at all. The refusal becomes the warning it was specced as:
+  a new `SurfaceWarning` enum records `UnknownSection { name, span }`
+  on the document (`GirDoc::warnings`, document order), the walk skips
+  the node wholesale — no annotation gate runs inside a section the
+  loader does not model (a typo'd key on a *known* section still
+  refuses, the annotation gate's half of the same sentence) — and the
+  load succeeds. `load_grammar_with_warnings` surfaces the records
+  beside the grammar; `syntact check`/`build`/`conflicts` print each
+  one on stderr (`warning: unknown section \`recovery\` at byte 92 —
+  skipped (§5.1 forward-compat)`) with the verdict/exit code
+  unchanged — the compiler never silently skips a section it does not
+  model, and stdout's verdict stays the machine-readable stream. The
+  grammar LSP's `error_span` mapping drops the removed variant
+  (warning-squiggles are a follow-up). API snapshot regenerated
+  consciously: `SurfaceWarning`, `GirDoc::warnings`, and
+  `load_grammar_with_warnings` in; `SurfaceError::UnknownSection`
+  out. Gates: `gir-syntax/tests/section_warnings.rs` (the §5.2 section
+  names each recorded-and-skipped with span slices, message shape,
+  clean documents carry none, the annotation boundary still refuses on
+  known sections, both entry points, the round-trip drops skipped
+  sections), `check_loads_a_forward_compat_package` in
+  `crates/cli/tests/cli.rs`, consumer example
+  `crates/cli/examples/section_warning.rs`
+  (`cargo run -p cli --example section_warning`), criterion suite
+  `crates/bench/benches/section_warning.rs` (`cargo bench -p bench
+  --bench section_warning`: the clean load beside the six-section
+  forward-compat load).
+
 ### The determinism-score artifact — §6.2's first-class CLI report
 
 - **cli**: micro-debt — `syntact build` and `syntact conflicts` no
