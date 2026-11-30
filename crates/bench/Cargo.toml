@@ -78,6 +78,10 @@ name = "pack_registry"
 harness = false
 
 [[bench]]
+name = "language_seam"
+harness = false
+
+[[bench]]
 name = "pack_metrics"
 harness = false
 
