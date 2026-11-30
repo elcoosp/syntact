@@ -86,6 +86,7 @@ pub(super) fn convert(module: &Module) -> (GirDoc, ImportReport) {
             },
             tokens: Vec::new(),
             rules: Vec::new(),
+            warnings: Vec::new(),
         },
         known: BTreeSet::new(),
         counters: BTreeMap::new(),
