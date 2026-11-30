@@ -6,6 +6,97 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The determinism-score artifact — §6.2's first-class CLI report
+
+- **cli**: micro-debt — `syntact build` and `syntact conflicts` no
+  longer exit 1 **silently** on a grammar the loader refuses: both
+  commands swallowed the spanned `SurfaceError` (`let Ok(grammar) =
+  load_grammar(&text) else { return FAIL; }`) and printed nothing, so
+  `conflicts /tmp/broken.gir` failed with an empty stream — the repo's
+  named-refusal convention ("the compiler never silently skips work")
+  applied to the CLI's own error paths. Both refusals now print the
+  error (and `build`'s lexer stage names itself: `lexer refused: …`,
+  the same wording `conflicts`' corpus profile already used).
+
+- **gir-analysis** + **cli**: the roadmap §6.2 output-artifacts block's
+  first line — *"determinism score: 98.7% of productions deterministic
+  (LL(1): 91.2%, k>1: 7.5%)"* — was the one artifact of the block that
+  never shipped: the report classified per rule since issue 012
+  (`rule <n> backend=… ll1=…` lines, conflict sites, §6.2 ambiguity
+  marks with their two derivations, and the corpus heatmap) but never
+  aggregated the verdicts, and grep-verified absent (`score`/`percent`/
+  `determinism score` in `crates/gir-analysis/src/` and the CLI: only
+  doc-comment prose). `gir_analysis::DeterminismScore` folds the
+  verdicts into the headline number with an honest mapping onto the
+  codebase's classification: the denominator is the reachable
+  productions (unreachable rules never ship in a parser); the
+  deterministic set is the descent + pratt backends — one-token
+  dispatch, or dispatch the pratt tables resolve (the §6.2
+  k>1/checkpoint-deterministic analogue); table fallback and
+  GLR-island candidates stay OUT of the deterministic set (the score
+  reports determinism, not build viability —
+  `DeterminismReport::all_deterministic` already answers that with the
+  island-accepted semantics). Shares are percents of the productions,
+  so score = LL(1) share + k>1 share, one decimal each, rendered as
+  the §6.2 line verbatim. The line closes the report's Display
+  (snapshot updated consciously in
+  `crates/gir-analysis/tests/analysis.rs`), so `syntact conflicts`
+  prints it with every report; `syntact check <GRAMMAR.gir>` now
+  computes the analysis after a clean load and prints the score
+  (plus a count line when LL(1) conflict sites exist) — the §9.1 check
+  row's *"full analysis: conflicts, determinism score"* half, exit
+  semantics unchanged (the load verdict stays the exit code; conflicts
+  is the negative-verdict command). API snapshot regenerated for
+  `DeterminismScore` (+ its fields and percent accessors) and
+  `DeterminismReport::score`. Gates:
+  `gir-analysis/tests/analysis_score.rs` (full LL(1) score, table
+  fallback dropping it, pratt rules landing in the k>1 bucket,
+  unreachable productions out of the denominator, the line as the
+  Display's last row), consumer example
+  `crates/cli/examples/determinism_score.rs`
+  (`cargo run -p cli --example determinism_score`), criterion suite
+  `crates/bench/benches/determinism_score.rs` (`cargo bench -p bench
+  --bench determinism_score`: the JSON-grammar computation beside the
+  aggregate and the automaton-ride over the conflicting fixture).
+
+### The unknown-annotation gate — §5.1 principle 5's "unknown annotations are errors" half
+
+- **gir-syntax** + **lsp**: the roadmap's *"Versioned + feature-
+  gated. … unknown annotations are errors, unknown sections are
+  warnings (forward-compat)"* principle, annotation half — grep- and
+  probe-verified absent before this change (the schema-gate suite's
+  header credited the half to `UnknownSection`/`UnknownKind`/
+  `BadValue`, but those refuse unknown *sections*, unknown *kinds*,
+  and mistyped value *shapes*; a misspelled annotation **key** —
+  `nod="true"` for `node="true"` — matched no handler and was silently
+  dropped: the load succeeded and the annotation never reached the IR;
+  a document carrying `unicod=`, `nod=`, and `indexbound=` typos
+  passed `syntact check` with exit 0). The loader now walks every
+  named entry against its node type's read set — `language`
+  (`version`/`extension`/`unicode`/`dialects`/`ir-min`/`ir-max`),
+  tokens (`kind`/`node`/`trivia`/`index-bound`), rules
+  (`kind`/`node`/`reuse`/`wrap-error`/`allow-ambiguous`/`sync`/
+  `insert`/`cold`/`fragile`/`margin`/`dialect`/`element`/`separator`/
+  `allow-trailing`/`lbp`/`rbp`/`assoc`) — and refuses the first
+  foreign key as `SurfaceError::UnknownAnnotation` at the entry's
+  span, so a typo stops at the surface instead of vanishing between
+  the surface and the IR (the repo's named-refusal convention applied
+  to the loader's own keys). Boundary: a key the loader reads that
+  does not apply to the rule's kind (`element=` on a `(seq)` rule)
+  stays the §5.1 principle 3 inference-vs-hint concern, deliberately
+  not this gate. The grammar LSP surfaces the refusal through the
+  existing `error_span` mapping (squiggle at the typo'd entry). Gates:
+  `gir-syntax/tests/annotation_gate.rs` (per-node-type refusals with
+  span slices, document-order first offender, message shape,
+  over-refusal guard loading every declared key on every node type,
+  round-trip unchanged, both entry points gated), consumer example
+  `crates/cli/examples/annotation_gate.rs`
+  (`cargo run -p cli --example annotation_gate`), criterion suite
+  `crates/bench/benches/annotation_gate.rs` (`cargo bench -p bench
+  --bench annotation_gate`: the fully-annotated load beside the
+  refusal path). API snapshot unchanged (the inventory itemizes pub
+  items, not enum variants).
+
 ### The IR schema version gate — §5.1 principle 5's versioning half
 
 - **gir-ir** + **gir-syntax**: the roadmap's *"Versioned + feature-
