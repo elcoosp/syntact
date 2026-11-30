@@ -231,6 +231,22 @@ pub struct Rule {
     pub fragile: bool,
     /// Recovery wraps offending regions of this rule in ERROR nodes.
     pub wrap_error: bool,
+    /// Declared lookahead margin (`margin="25"`, roadmap §5.4 row 3 /
+    /// §5.3's incremental block): how far past a region's own tokens
+    /// the rule's parse may peek — the recorded lookahead extent §7.7's
+    /// reuse predicate (`end + recorded_lookahead_margin <
+    /// fragment.to`) consumes. `None` = the §5.4 default-inference
+    /// column: the host's lezer default (the 25-character margin)
+    /// applies when it records margins at all.
+    pub margin: Option<u32>,
+    /// Dialect gate (`dialect="lts"`, roadmap §5.4 row 6): the rule is
+    /// active only when its dialect is selected — `descent_lower`'s
+    /// selection projects the rule out of the descriptor program
+    /// (references from active rules drop the enclosing `alt` branch
+    /// or refuse the lowering). `None` = ungated: every selection
+    /// includes the rule (the §5.4 default-inference column's single
+    /// dialect).
+    pub dialect: Option<String>,
     /// Pratt precedence hint (issue 013 lowering; issue 023 backend).
     pub pratt: Option<PrattHint>,
     /// Ambiguity acceptance (`@allow_ambiguous`, roadmap §6.1 pass 4 /
@@ -261,6 +277,11 @@ pub struct Grammar {
     pub extensions: Vec<String>,
     /// Whether the language treats source as Unicode (affects lexing).
     pub unicode: bool,
+    /// Declared dialect names (§5.2's manifest `dialects`, §5.4 row 6),
+    /// in declaration order — the set rule gates may reference. Empty =
+    /// the §5.4 default-inference column: a single dialect, every rule
+    /// applies (no gates in effect).
+    pub dialects: Vec<String>,
     /// Declared tokens, dense by [`TokenId`].
     pub tokens: Vec<TokenDef>,
     /// Declared rules, dense by [`RuleId`].
@@ -356,6 +377,14 @@ impl Grammar {
                     return Err(IrError::TokenOutOfBounds {
                         rule: rule.id,
                         token: *id,
+                    });
+                }
+            }
+            if let Some(dialect) = &rule.dialect {
+                if !self.dialects.iter().any(|declared| declared == dialect) {
+                    return Err(IrError::UndeclaredDialect {
+                        rule: self.rule_name(rule.id).to_owned(),
+                        dialect: dialect.clone(),
                     });
                 }
             }
@@ -490,6 +519,14 @@ pub enum IrError {
     },
     /// The grammar declares no rules.
     EmptyGrammar,
+    /// A rule gates on a dialect the grammar never declared
+    /// (§5.4 row 6: gates reference the manifest's `dialects`).
+    UndeclaredDialect {
+        /// The gated rule's name.
+        rule: String,
+        /// The undeclared dialect name.
+        dialect: String,
+    },
 }
 
 impl fmt::Display for IrError {
@@ -513,6 +550,9 @@ impl fmt::Display for IrError {
                 write!(f, "rule {rule} references out-of-bounds {token}")
             }
             Self::EmptyGrammar => write!(f, "grammar declares no rules"),
+            Self::UndeclaredDialect { rule, dialect } => {
+                write!(f, "rule `{rule}` gates on undeclared dialect `{dialect}`")
+            }
         }
     }
 }
@@ -535,6 +575,7 @@ pub struct GrammarBuilder {
     version: String,
     extensions: Vec<String>,
     unicode: bool,
+    dialects: Vec<String>,
     tokens: Vec<TokenDef>,
     token_ids: std::collections::HashMap<String, TokenId>,
     rules: Vec<Rule>,
@@ -665,6 +706,8 @@ impl GrammarBuilder {
             cold: false,
             fragile: false,
             wrap_error: false,
+            margin: None,
+            dialect: None,
             pratt: None,
             allow_ambiguous: false,
             sync: Vec::new(),
@@ -738,6 +781,45 @@ impl GrammarBuilder {
         self
     }
 
+    /// Set the declared lookahead margin on a rule (roadmap §5.4 row 3
+    /// / §5.3's incremental block `margin = 25`): how far past a
+    /// region's own tokens the rule's parse may peek. The incremental
+    /// compiler's reuse gate consumes it as the recorded lookahead
+    /// extent (§7.7: "`end + recorded_lookahead_margin <
+    /// fragment.to`"); the emitted crate exports the annotated
+    /// `(kind, extent)` pairs in `RULE_MARGINS` for its hosts.
+    ///
+    /// # Panics
+    /// When `id` is out of bounds (not a declared rule).
+    pub fn set_margin(&mut self, id: RuleId, margin: u32) -> &mut Self {
+        self.rules[usize::try_from(id.0).expect("rule id in bounds")].margin = Some(margin);
+        self
+    }
+
+    /// Declare a dialect name (roadmap §5.2's manifest `dialects` /
+    /// §5.4 row 6): the set rule gates may reference. Declaring the
+    /// same name twice is a no-op (idempotent declare, declaration
+    /// order preserved).
+    pub fn dialect(&mut self, name: &str) -> &mut Self {
+        if !self.dialects.iter().any(|declared| declared == name) {
+            self.dialects.push(name.to_owned());
+        }
+        self
+    }
+
+    /// Gate a rule on a dialect (`dialect="lts"`, roadmap §5.4 row 6):
+    /// the rule is active only when its dialect is selected. The name
+    /// must be declared — [`Grammar::validate`] refuses an undeclared
+    /// gate ([`IrError::UndeclaredDialect`]).
+    ///
+    /// # Panics
+    /// When `id` is out of bounds (not a declared rule).
+    pub fn set_dialect_rule(&mut self, id: RuleId, dialect: &str) -> &mut Self {
+        self.rules[usize::try_from(id.0).expect("rule id in bounds")].dialect =
+            Some(dialect.to_owned());
+        self
+    }
+
     /// Set the `list` annotation (separated-sugar origin) on a rule.
     ///
     /// # Panics
@@ -790,12 +872,12 @@ impl GrammarBuilder {
 
     /// Set the missing-token insertion candidates on a rule.
     ///
-    /// Currently unreachable from the `.gir` surface (no `insert=` key
-    /// parses; §5.4 row 2's `insert=[..]` tail) and unconsumed by the
-    /// recovery planner, whose insertion candidates derive from the
-    /// shadow automaton's expected sets. Kept as the declared-insert
-    /// seam the API freeze pins; the surface key lands with the
-    /// planner-side declared-insert work.
+    /// The declared list wins over the generic missing-marker default
+    /// in the engine and the emitted parser (the first declared
+    /// candidate materializes as a typed zero-width token at
+    /// `prev_token_end`); an empty declaration keeps the generic
+    /// marker byte-for-byte (the §7.5 default the missing-marker suite
+    /// pins).
     ///
     /// # Panics
     /// When `id` is out of bounds (not a declared rule).
@@ -885,6 +967,7 @@ impl GrammarBuilder {
             version: self.version,
             extensions: self.extensions,
             unicode: self.unicode,
+            dialects: self.dialects,
             tokens: self.tokens,
             rules: self.rules,
             start,
