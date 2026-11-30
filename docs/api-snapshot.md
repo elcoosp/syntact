@@ -239,6 +239,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/desc.rs: pub start: Pat,
 - src/desc.rs: pub fn rule(&self, id: u16) -> &RuleDesc {
 - src/desc.rs: pub fn expr(&self, id: u16) -> &PrattDesc {
+- src/desc.rs: pub fn first_set(&self, pat: &Pat) -> runtime_core::diagnostic::TokenSet {
 - src/engine.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/engine.rs: pub struct ModeCrossing {
 - src/engine.rs: pub mode: u16,
@@ -249,6 +250,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/engine.rs: pub tokens: Vec<(u16, Range<u32>)>,
 - src/engine.rs: pub trivia: Vec<(Range<u32>, bool)>,
 - src/engine.rs: pub errors: usize,
+- src/engine.rs: pub error_sites: Vec<ErrorSite>,
 - src/engine.rs: pub modes: Vec<ModeCrossing>,
 - src/engine.rs: pub fn parse_events(desc: &Desc, feed: &[(u16, Range<u32>)], source: &str) -> Run {
 - src/engine.rs: pub fn parse_events_with(
@@ -740,7 +742,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub use edit::Edit;
 - src/lib.rs: pub use engine::{
 - src/lib.rs: pub use rope::Rope;
-- src/lib.rs: pub use tree_diff::{DiffVisitor, RangeCollector, SubtreeVerdict, changed_tree_ranges, diff_trees};
+- src/lib.rs: pub use tree_diff::{
 - src/rope.rs: pub use ropey::Rope;
 - src/rope.rs: pub fn edit_between(old: &Rope, new: &Rope) -> Option<Edit> {
 - src/rope.rs: pub fn apply_edit(rope: &Rope, edit: &Edit) -> Rope {
@@ -753,6 +755,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/tree_diff.rs: pub fn len(&self) -> usize {
 - src/tree_diff.rs: pub fn is_empty(&self) -> bool {
 - src/tree_diff.rs: pub fn diff_trees(
+- src/tree_diff.rs: pub fn diff_trees_marked(
 - src/tree_diff.rs: pub fn changed_tree_ranges(
 
 ## crates/lexgen
@@ -1387,8 +1390,29 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/diagnostic.rs: pub struct Diagnostic {
 - src/diagnostic.rs: pub message: String,
 - src/diagnostic.rs: pub range: std::ops::Range<u32>,
+- src/diagnostic.rs: pub detail: Option<&'static ErrorDetail>,
+- src/diagnostic.rs: pub enum Severity {
+- src/diagnostic.rs: pub enum RepairProvenance {
+- src/diagnostic.rs: pub struct ExpectedToken {
+- src/diagnostic.rs: pub kind: u16,
+- src/diagnostic.rs: pub display: &'static str,
+- src/diagnostic.rs: pub struct ErrorDetail {
+- src/diagnostic.rs: pub base: &'static str,
+- src/diagnostic.rs: pub message: &'static str,
+- src/diagnostic.rs: pub severity: Severity,
+- src/diagnostic.rs: pub provenance: RepairProvenance,
+- src/diagnostic.rs: pub expected: &'static [ExpectedToken],
+- src/diagnostic.rs: pub at_eof: bool,
+- src/diagnostic.rs: pub struct ErrorSite {
+- src/diagnostic.rs: pub severity: Severity,
+- src/diagnostic.rs: pub provenance: RepairProvenance,
+- src/diagnostic.rs: pub expected: TokenSet,
+- src/diagnostic.rs: pub at_eof: bool,
+- src/diagnostic.rs: pub fn render_expected(expected: &[ExpectedToken], at_eof: bool) -> String {
+- src/diagnostic.rs: pub fn render_detail(detail: &ErrorDetail) -> String {
 - src/diagnostic.rs: pub struct DiagTable {
 - src/diagnostic.rs: pub fn push(&mut self, message: impl Into<String>, range: std::ops::Range<u32>) -> u32 {
+- src/diagnostic.rs: pub fn push_with_detail(
 - src/diagnostic.rs: pub fn get(&self, idx: u32) -> Option<&Diagnostic> {
 - src/diagnostic.rs: pub fn len(&self) -> usize {
 - src/diagnostic.rs: pub fn is_empty(&self) -> bool {
@@ -1577,12 +1601,16 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/tree.rs: pub fn text_len(&self) -> u32 {
 - src/tree.rs: pub fn has_error(&self) -> bool {
 - src/tree.rs: pub const PARSE_STATE_NONE: u32 = u32::MAX;
+- src/tree.rs: pub const ERROR_COST_PER_RECOVERY: u32 = 500;
+- src/tree.rs: pub const ERROR_COST_PER_MISSING: u32 = 110;
 - src/tree.rs: pub struct GreenNode {
 - src/tree.rs: pub kind: crate::NodeKind,
 - src/tree.rs: pub text_len: u32,
 - src/tree.rs: pub has_error: bool,
 - src/tree.rs: pub children: Vec<GreenChild>,
 - src/tree.rs: pub parse_state: u32,
+- src/tree.rs: pub error_cost: u32,
+- src/tree.rs: pub has_changes: bool,
 - src/tree.rs: pub fn render(&self, source: &crate::input::Source<'_>) -> String {
 - src/tree.rs: pub fn render_from(&self, source: &crate::input::Source<'_>, start: u32) -> String {
 - src/tree.rs: pub fn node_count(&self) -> usize {
@@ -1597,6 +1625,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/tree.rs: pub fn stats(&self) -> CacheStats {
 - src/tree.rs: pub struct TreeBuilder<'s> {
 - src/tree.rs: pub fn with_source(cache: Arc<NodeCache>, source: &'s crate::input::Source<'s>) -> Self {
+- src/tree.rs: pub fn with_changed_ranges(&mut self, marks: &[std::ops::Range<u32>]) {
 - src/tree.rs: pub fn attach_trivia_records(&mut self, records: &[TriviaRecord]) {
 - src/tree.rs: pub fn attach_trivia_owned(&mut self, records: Vec<TriviaRecord>) {
 - src/tree.rs: pub fn finish(mut self) -> Result<Arc<GreenNode>, String> {
@@ -1776,8 +1805,12 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
+- src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
+- src/reference.rs: pub const DIAG_FORCE: u32 = 2;
 - src/reference.rs: pub const MAX_DEPTH: usize = 512;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
 
@@ -1796,7 +1829,10 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
+- src/reference.rs: pub const DIAG_JUNK: u32 = 1;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
 
@@ -1817,7 +1853,10 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
+- src/reference.rs: pub const DIAG_LINE: u32 = 1;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
 
@@ -1845,8 +1884,15 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/reference.rs: pub const WHITESPACE: u16 = 14;
 - src/reference.rs: pub const ROOT_KIND: u16 = u16::MAX - 3;
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
-- src/reference.rs: pub const MAX_DEPTH: usize = 512;
+- src/reference.rs: pub const DIAG_EXPECT_VALUE: u32 = 1;
+- src/reference.rs: pub const DIAG_EXPECT_COLON: u32 = 2;
+- src/reference.rs: pub const DIAG_OBJECT_ELEMENT: u32 = 3;
+- src/reference.rs: pub const DIAG_OBJECT_EOF: u32 = 4;
+- src/reference.rs: pub const DIAG_ARRAY_EOF: u32 = 5;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
+- src/reference.rs: pub const MAX_DEPTH: usize = 512;
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
 - src/typed.rs: pub struct Value<'t> {
@@ -1884,7 +1930,10 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub whole: std::ops::Range<u32>,
 - src/lib.rs: pub fn code_fences(source: &str) -> Vec<CodeFence> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
+- src/reference.rs: pub const DIAG_LINE: u32 = 1;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
 
@@ -2002,8 +2051,12 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
+- src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
+- src/reference.rs: pub const DIAG_FORCE: u32 = 2;
 - src/reference.rs: pub const MAX_DEPTH: usize = 512;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
 
@@ -2119,8 +2172,12 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
+- src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
+- src/reference.rs: pub const DIAG_FORCE: u32 = 2;
 - src/reference.rs: pub const MAX_DEPTH: usize = 512;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
 
@@ -2186,8 +2243,12 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
+- src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
+- src/reference.rs: pub const DIAG_FORCE: u32 = 2;
 - src/reference.rs: pub const MAX_DEPTH: usize = 512;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
 
@@ -2222,8 +2283,11 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
+- src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
 - src/reference.rs: pub const MAX_DEPTH: usize = 512;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
 
@@ -2346,7 +2410,11 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
+- src/reference.rs: pub const DIAG_RESYNC: u32 = 1;
+- src/reference.rs: pub const DIAG_FORCE: u32 = 2;
 - src/reference.rs: pub const MAX_DEPTH: usize = 512;
+- src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
 - src/reference.rs: pub fn error_message(diag: u32) -> &'static str {
+- src/reference.rs: pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
 - src/reference.rs: pub fn parse_events(source: &str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize) {
 - src/reference.rs: pub fn parse(source: &str) -> Result<Arc<GreenNode>, String> {
