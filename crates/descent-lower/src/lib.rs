@@ -251,6 +251,13 @@ pub struct Lowered {
     /// bracket literals; a family enters the list only when both of
     /// its sides are declared.
     pub bracket_pairs: Vec<(u16, u16)>,
+    /// The `cold="true"` annotation per descriptor rule (`true` =
+    /// place the emitted `fn rule_<n>` `#[cold]`; roadmap §5.4 row 5).
+    /// Parallel to `desc.rules` — the interpreter ignores it (placement
+    /// is a codegen concern), the codegen-rust emitter consumes it;
+    /// recovery regions are cold without any annotation (the §5.4
+    /// default-inference column).
+    pub cold_of_rule: Vec<bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -330,6 +337,16 @@ pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
         start: Pat::Seq(vec![start_pat, Pat::Rep(Box::new(Pat::Recover))]),
     };
 
+    // §5.4 row 5: the `cold="true"` annotation rides the node-rule
+    // declaration order — exactly `desc.rules`' order (build_rule_table
+    // keeps node rules, skipping transparent ones).
+    let cold_of_rule = grammar
+        .rules
+        .iter()
+        .filter(|rule| rule.node)
+        .map(|rule| rule.cold)
+        .collect();
+
     Ok(Lowered {
         desc,
         bracket_pairs: bracket_pairs(grammar, &kind_of_token),
@@ -337,6 +354,7 @@ pub fn lower(grammar: &Grammar) -> Result<Lowered, LowerError> {
         kind_of_rule,
         bad_kind,
         trivia_kind,
+        cold_of_rule,
     })
 }
 
