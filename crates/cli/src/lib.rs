@@ -713,6 +713,18 @@ fn cmd_check(file: &str, pack: Option<&str>) -> i32 {
                     grammar.tokens.len(),
                     grammar.rules.len()
                 );
+                // The §9.1 check row's "full analysis: conflicts,
+                // determinism score" half: the §6.2 aggregate rides the
+                // load verdict (the load verdict stays the exit code —
+                // `syntact conflicts` is the negative-verdict command).
+                let report = gir_analysis::DeterminismReport::compute(&grammar);
+                println!("{}", report.score());
+                let conflicts = report.conflicts.len();
+                if conflicts > 0 {
+                    println!(
+                        "{conflicts} LL(1) conflict site(s) — `syntact conflicts` details them"
+                    );
+                }
                 OK
             }
             Err(error) => {
@@ -788,12 +800,22 @@ fn cmd_build(grammar_path: &str, out: Option<&str>) -> i32 {
     let Ok(text) = read_input(grammar_path) else {
         return USAGE;
     };
-    let Ok(grammar) = load_grammar(&text) else {
-        return FAIL;
+    // The refusals are named (the CLI never exits silently): each
+    // stage's error says what stopped the build.
+    let grammar = match load_grammar(&text) {
+        Ok(grammar) => grammar,
+        Err(error) => {
+            eprintln!("{error}");
+            return FAIL;
+        }
     };
     // Stage 2: lexer compilation (regex → NFA → DFA).
-    let Ok(scanner) = lexgen::compile(&grammar) else {
-        return FAIL;
+    let scanner = match lexgen::compile(&grammar) {
+        Ok(scanner) => scanner,
+        Err(error) => {
+            eprintln!("lexer refused: {error}");
+            return FAIL;
+        }
     };
     // Stage 3: LR(1) shadow automaton.
     let automaton = lr_shadow::Automaton::build(&grammar);
@@ -901,8 +923,13 @@ fn cmd_conflicts(grammar_path: &str, files: &[String]) -> i32 {
     let Ok(text) = read_input(grammar_path) else {
         return USAGE;
     };
-    let Ok(grammar) = load_grammar(&text) else {
-        return FAIL;
+    let grammar = match load_grammar(&text) {
+        Ok(grammar) => grammar,
+        Err(error) => {
+            // The refusal is named (the CLI never exits silently).
+            eprintln!("{error}");
+            return FAIL;
+        }
     };
     // The report rides the automaton so ambiguity marks (roadmap §6.2,
     // ADR-007) render with their two counter-example derivations.
