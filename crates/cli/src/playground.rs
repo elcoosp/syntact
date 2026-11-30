@@ -2,12 +2,13 @@
 //!
 //! Plan line pinned (§9.1 row 10): *"`syntact playground mylang.gir` —
 //! local web UI"*. The command is the CLI consumer of the issue-038
-//! HTTP parse service: bind a listener, print the ready banner, and
-//! serve the registry-backed routes (`GET /packs`, `POST /parse`)
-//! through [`playground_server::Server`] until the shutdown flag is
-//! set. Every policy decision (routes, packs, JSON shape) stays in the
-//! pure [`playground_server::route`] function; this module only binds,
-//! banners, and moves bytes — the same division the server crate drew.
+//! HTTP parse service plus the §9.3 page: bind a listener, print the
+//! ready banner, and serve the registry-backed routes (`GET /`, `GET
+//! /packs`, `POST /parse`) through [`playground_server::Server`] until
+//! the shutdown flag is set. Every policy decision (routes, packs, JSON
+//! shape) stays in the pure [`playground_server::route`] function; this
+//! module only binds, banners, and moves bytes — the same division the
+//! server crate drew.
 
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::sync::Arc;
@@ -76,11 +77,11 @@ pub fn serve(
 pub fn ready_banner(addr: SocketAddr, packs: usize, json: bool) -> String {
     if json {
         format!(
-            "{{\n  \"ok\": true,\n  \"addr\": \"{addr}\",\n  \"packs\": {packs},\n  \"routes\": [\n    \"GET /packs\",\n    \"POST /parse\"\n  ]\n}}\n"
+            "{{\n  \"ok\": true,\n  \"addr\": \"{addr}\",\n  \"packs\": {packs},\n  \"routes\": [\n    \"GET /\",\n    \"GET /packs\",\n    \"POST /parse\"\n  ]\n}}\n"
         )
     } else {
         format!(
-            "playground: serving {packs} pack(s) at http://{addr} — POST /parse {{pack, source}}, GET /packs (stop with Ctrl-C)\n"
+            "playground: serving {packs} pack(s) at http://{addr} — GET / (the page), POST /parse {{pack, source}}, GET /packs (stop with Ctrl-C)\n"
         )
     }
 }
@@ -121,12 +122,30 @@ pub fn run(host: &str, port: u16, max_request: usize, json: bool) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_HOST, DEFAULT_MAX_REQUEST, DEFAULT_PORT};
+    use std::net::SocketAddr;
+
+    use super::{DEFAULT_HOST, DEFAULT_MAX_REQUEST, DEFAULT_PORT, ready_banner};
 
     #[test]
     fn defaults_are_loopback_ephemeral_bounded() {
         assert_eq!(DEFAULT_HOST, "127.0.0.1");
         assert_eq!(DEFAULT_PORT, 0);
         assert_eq!(DEFAULT_MAX_REQUEST, 64 * 1024);
+    }
+
+    #[test]
+    fn the_ready_banner_lists_every_served_route() {
+        // The banner is the discovery surface: its route list must match
+        // the router (`GET /` is the §9.3 page, `GET /packs` the roster,
+        // `POST /parse` the parse service) in both shapes.
+        let addr: SocketAddr = "127.0.0.1:9000".parse().expect("addr");
+        let text = ready_banner(addr, 10, false);
+        assert!(text.contains("GET / "), "page route in the banner: {text}");
+        assert!(text.contains("GET /packs"), "roster route: {text}");
+        assert!(text.contains("POST /parse"), "parse route: {text}");
+        let json = ready_banner(addr, 10, true);
+        assert!(json.contains("\"GET /\""), "page route in json: {json}");
+        assert!(json.contains("\"GET /packs\""), "roster route: {json}");
+        assert!(json.contains("\"POST /parse\""), "parse route: {json}");
     }
 }
