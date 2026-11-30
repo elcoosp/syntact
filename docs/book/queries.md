@@ -128,4 +128,5 @@ Errors in query *text* (unknown kinds, unbalanced parens, empty input)
 carry byte spans into the offending region, so tooling can underline
 the mistake.
 
-Next: [recovery](recovery.md) — what happens when the input is broken.
+Next: [the downstream query layer](downstream.md) — the
+editor-shaped derived data those matches feed.
