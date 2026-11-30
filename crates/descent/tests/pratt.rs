@@ -92,6 +92,8 @@ fn arith_desc() -> Desc {
             node_kind: EXPR,
             body: Pat::Expr(0),
             sync: vec![],
+            insert: Vec::new(),
+            fragile: false,
             mode_hook: None,
         }],
         exprs: vec![expr],
