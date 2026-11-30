@@ -264,21 +264,34 @@ impl fmt::Display for DeterminismReport {
             )?;
         }
         for ambiguity in &self.ambiguities {
-            let term = ambiguity
-                .term
-                .map_or_else(|| "eof".to_owned(), |token| format!("tok{}", token.0));
-            let kind = match ambiguity.kind {
-                ConflictKind::ShiftReduce => "shift/reduce",
-                ConflictKind::ReduceReduce => "reduce/reduce",
-            };
-            writeln!(
-                f,
-                "ambiguity rule {} {} {} allowed={}",
-                ambiguity.rule.0, term, kind, ambiguity.allowed
-            )?;
-            for (index, side) in ambiguity.sides.iter().enumerate().take(2) {
-                writeln!(f, "  interp #{}: {}", index + 1, side)?;
-            }
+            writeln!(f, "{ambiguity}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Ambiguity {
+    /// Deterministic snapshot form: the mark line, the two contending
+    /// derivations, and the suggested fix (§6.2's conflict-report
+    /// artifact / §9.2's diagnostics block, [`crate::suggest`]).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let term = self
+            .term
+            .map_or_else(|| "eof".to_owned(), |token| format!("tok{}", token.0));
+        let kind = match self.kind {
+            ConflictKind::ShiftReduce => "shift/reduce",
+            ConflictKind::ReduceReduce => "reduce/reduce",
+        };
+        writeln!(
+            f,
+            "ambiguity rule {} {} {} allowed={}",
+            self.rule.0, term, kind, self.allowed
+        )?;
+        for (index, side) in self.sides.iter().enumerate().take(2) {
+            writeln!(f, "  interp #{}: {}", index + 1, side)?;
+        }
+        for line in crate::suggest::lines(self) {
+            writeln!(f, "{line}")?;
         }
         Ok(())
     }
