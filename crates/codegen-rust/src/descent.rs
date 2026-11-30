@@ -1022,6 +1022,9 @@ impl<'a> Codegen<'a> {
         // ERROR region around placeable garbage, a zero-width MISSING
         // marker at prev_token_end for a missing mandatory item (EOF or
         // a sync-protected closer; the §7.5 missing-marker convention).
+        // Auto-cold (§5.4 row 5's default column / §2.1: error paths
+        // annotated #[cold]) — no grammar annotation required.
+        self.out.push_str("    #[cold]\n");
         self.out
             .push_str("    fn recover(&mut self, sync: &[u16], depth_budget: &mut u32) {\n");
         self.out.push_str("        self.errors += 1;\n");
@@ -1052,7 +1055,9 @@ impl<'a> Codegen<'a> {
         self.out
             .push_str("        *depth_budget = depth_budget.saturating_sub(1);\n");
         self.out.push_str("    }\n\n");
-        // recover_step
+        // recover_step — auto-cold like `recover` (§5.4 row 5's default
+        // column: error paths are cold without an annotation).
+        self.out.push_str("    #[cold]\n");
         self.out.push_str("    fn recover_step(&mut self) {\n");
         self.out
             .push_str("        if self.feed.get(self.pos).is_none() {\n");
@@ -1115,12 +1120,18 @@ impl<'a> Codegen<'a> {
     }
 
     /// Emit `fn rule_<id>` per node rule — mirrors `descent::Engine::rule`.
+    ///
+    /// §5.4 row 5: a `cold="true"` grammar rule places its emitted
+    /// function `#[cold]` (the annotation rides `Lowered::cold_of_rule`).
     fn emit_rules(&mut self, rule_labels: &[usize]) {
         for (id, rule) in self.lowered.desc.rules.iter().enumerate() {
             let sync = &rule.sync;
             let kind = rule.node_kind;
             let sync_arr = format_array_u16(sync);
             let body_label = rule_labels[id];
+            if self.lowered.cold_of_rule[id] {
+                let _ = writeln!(self.out, "    #[cold]");
+            }
             let _ = writeln!(self.out, "    fn rule_{id}(&mut self) -> bool {{");
             let _ = writeln!(self.out, "        let sync: &[u16] = {sync_arr};");
             let _ = writeln!(
