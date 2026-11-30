@@ -74,6 +74,17 @@ pub struct RuleDesc {
     /// flag (the emitted crate exports the annotated kinds in
     /// `FRAGILE_RULE_KINDS`).
     pub fragile: bool,
+    /// Declared lookahead margin (`margin=25`, roadmap §5.4 row 3 /
+    /// §5.3's incremental block): how far past a region's own tokens
+    /// the rule's parse may peek — the recorded lookahead extent §7.7's
+    /// reuse predicate consumes (`end + recorded_lookahead_margin <
+    /// fragment.to`). Hosts refusing incremental reuse for a region
+    /// within the peeked window consult the extent (the emitted crate
+    /// exports the annotated `(kind, extent)` pairs in `RULE_MARGINS`).
+    /// `None` = no declared margin — the §5.4 default-inference
+    /// column's lezer default applies at the host when it records
+    /// margins at all.
+    pub margin: Option<u32>,
     /// The mode monomorphization pin: the lexer mode (issue 022) this
     /// rule's region is scanned in, if the grammar is modal.
     pub mode_hook: Option<u16>,
