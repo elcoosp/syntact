@@ -233,9 +233,9 @@ impl RedNode {
             .flatten()
     }
 
-    /// A green-side [`GreenCursor`] over this subtree — interop with
-    /// the forward-only event walk (the zipper navigates, the cursor
-    /// streams; both share the same green nodes).
+    /// A green-side [`crate::view::GreenCursor`] over this subtree —
+    /// interop with the forward-only event walk (the zipper navigates,
+    /// the cursor streams; both share the same green nodes).
     #[must_use]
     pub fn cursor(&self) -> crate::view::GreenCursor<'_> {
         crate::view::GreenCursor::new(&self.inner.green)
