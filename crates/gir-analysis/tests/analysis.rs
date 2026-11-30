@@ -146,13 +146,15 @@ fn report_snapshot_is_stable_text() {
     let grammar = json_grammar();
     let report = DeterminismReport::compute(&grammar);
     let text = report.to_string();
-    // 4 rules, no conflicts; exact snapshot (issue 012).
+    // 4 rules, no conflicts; exact snapshot (issue 012) closed by the
+    // §6.2 determinism-score aggregate line.
     assert_eq!(
         text,
         "rule 0 backend=descent ll1=true left_recursive=false reachable=true\n\
          rule 1 backend=descent ll1=true left_recursive=false reachable=true\n\
          rule 2 backend=descent ll1=true left_recursive=false reachable=true\n\
-         rule 3 backend=descent ll1=true left_recursive=false reachable=true\n"
+         rule 3 backend=descent ll1=true left_recursive=false reachable=true\n\
+         determinism score: 100.0% of productions deterministic (LL(1): 100.0%, k>1: 0.0%)\n"
     );
     // Determinism of the report itself.
     assert_eq!(DeterminismReport::compute(&grammar).to_string(), text);
