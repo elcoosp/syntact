@@ -260,6 +260,8 @@ impl<'t> Loader<'t> {
             reuse: flag(node, "reuse")?,
             wrap_error: flag(node, "wrap-error")?,
             allow_ambiguous: flag(node, "allow-ambiguous")?,
+            sync: Self::sync_tokens(node)?,
+            cold: flag(node, "cold")?,
             pratt: None,
             span,
             name_span,
@@ -268,6 +270,30 @@ impl<'t> Loader<'t> {
             decl.pratt = Some(pratt);
         }
         Ok(decl)
+    }
+
+    /// The declared recovery sync tokens (`sync="tok,…"`, roadmap §5.4
+    /// row 2): one comma-separated string entry, split on `,`. Empty
+    /// names are shape errors here; unknown names and trivia tokens are
+    /// reference-level errors surfaced by the IR lowering.
+    fn sync_tokens(node: &KdlNode) -> Result<Vec<String>, SurfaceError> {
+        let Some(entry) = prop(node, "sync") else {
+            return Ok(Vec::new());
+        };
+        let span = ByteSpan::from(entry.span());
+        let text = as_string(entry)?;
+        let mut names = Vec::new();
+        for name in text.split(',') {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(SurfaceError::BadValue {
+                    expected: "a comma-separated sync token list (no empty names)",
+                    span,
+                });
+            }
+            names.push(name.to_owned());
+        }
+        Ok(names)
     }
 
     fn alt_body(&mut self, node: &KdlNode) -> Result<RuleKindSurf, SurfaceError> {
