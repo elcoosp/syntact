@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use runtime_core::ERROR_KIND;
+use runtime_core::diagnostic::{ErrorDetail, ExpectedToken, RepairProvenance, Severity};
 use runtime_core::events::{self, Event};
 use runtime_core::input::Source;
 use runtime_core::sink::{TriviaRecord, drive_sink};
@@ -16,17 +17,55 @@ use runtime_core::tree::{GreenNode, NodeCache, TreeBuilder};
 use crate::kinds;
 use crate::token_kinds as tk;
 
-/// Diagnostic side-table index meaning "syntax error" — the only message
-/// the v0 reference parser emits (resolved by [`error_message`]).
+/// Diagnostic side-table index for the generic "syntax error" message —
+/// sites with no precise expectation (resolved by [`error_message`]).
 pub const DIAG_SYNTAX: u32 = 0;
+/// Diagnostic index for the pack's resync funnel: the sync-set
+/// boundaries are what the enclosing context accepts next.
+pub const DIAG_LINE: u32 = 1;
 
-/// Resolve a diagnostic side-table index to its message text.
+/// The §7.5 per-site diagnostics (roadmap §7.5: "every error event
+/// carries the expected set … rendered \"expected one of `;`, `}`, end
+/// of input\" — biome's `expected_token_any` format), a severity, and
+/// repair provenance"). Index `N` documents the diagnostic with
+/// side-table index `N`; [`error_message`] resolves the display text
+/// and [`error_detail`] hands out the structured form.
+pub static DIAG_DETAILS: &[ErrorDetail] = &[
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[],
+        at_eof: false,
+    },
+    ErrorDetail {
+        base: "syntax error",
+        message: "syntax error — expected one of `end of line`, end of input",
+        severity: Severity::Error,
+        provenance: RepairProvenance::SyncResync,
+        expected: &[ExpectedToken {
+            kind: tk::WHITESPACE,
+            display: "end of line",
+        }],
+        at_eof: true,
+    },
+];
+
+/// Resolve a diagnostic side-table index to its message text (the
+/// §7.5 enriched text when the site carries an expected set).
 #[must_use]
 pub fn error_message(diag: u32) -> &'static str {
-    match diag {
-        DIAG_SYNTAX => "syntax error",
-        _ => "unknown diagnostic",
-    }
+    DIAG_DETAILS
+        .get(diag as usize)
+        .map_or("unknown diagnostic", |detail| detail.message)
+}
+
+/// Resolve a diagnostic side-table index to its structured §7.5 detail
+/// (severity, repair provenance, expected set).
+#[must_use]
+pub fn error_detail(diag: u32) -> Option<&'static ErrorDetail> {
+    DIAG_DETAILS.get(diag as usize)
 }
 
 /// Parse INI source into the raw event stream:
@@ -167,9 +206,9 @@ impl<'s> Parser<'s> {
     /// end of the current line (line-structured grammar). `consume_stray`
     /// is mandatory here — when the region is empty the stray byte rides
     /// the error region so the parser always makes progress.
-    fn fail_skip_line(&mut self, start: u32) {
+    fn fail_skip_line(&mut self, start: u32, diag: u32) {
         self.errors += 1;
-        self.events.push(Event::Error { diag: DIAG_SYNTAX });
+        self.events.push(Event::Error { diag });
         self.events.push(Event::Start {
             kind: ERROR_KIND,
             forward_parent: None,
@@ -239,7 +278,7 @@ impl<'s> Parser<'s> {
             self.bump(tk::RBRACKET, 1);
         } else {
             let start = self.pos;
-            self.fail_skip_line(start);
+            self.fail_skip_line(start, DIAG_LINE);
         }
         self.events.push(Event::Finish);
     }
@@ -255,7 +294,7 @@ impl<'s> Parser<'s> {
         let key_len = self.run_len(b"=");
         if key_len == 0 || self.at(key_len) != Some(b'=') {
             let start = self.pos;
-            self.fail_skip_line(start);
+            self.fail_skip_line(start, DIAG_LINE);
             self.events.push(Event::Finish);
             return;
         }
