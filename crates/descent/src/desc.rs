@@ -143,4 +143,99 @@ impl Desc {
     pub fn expr(&self, id: u16) -> &PrattDesc {
         &self.exprs[usize::from(id)]
     }
+
+    /// The FIRST set of `pat`: every token kind that can begin a match
+    /// (roadmap §7.5's expected-set source for the descent backend —
+    /// the analogue of the shadow automaton's per-state shiftable set).
+    /// Over-approximates where nullability is hard (a revisited rule is
+    /// treated as nullable to keep the walk terminating on self-
+    /// referencing bodies); an over-approximated expected set can only
+    /// widen a diagnostic, never misreport a match.
+    #[must_use]
+    pub fn first_set(&self, pat: &Pat) -> runtime_core::diagnostic::TokenSet {
+        let mut visited = std::collections::BTreeSet::new();
+        self.first_set_rec(pat, &mut visited)
+    }
+
+    /// FIRST-set walk with a visited-rule guard (`Pat::Rule` cycles).
+    fn first_set_rec(
+        &self,
+        pat: &Pat,
+        visited: &mut std::collections::BTreeSet<u16>,
+    ) -> runtime_core::diagnostic::TokenSet {
+        let mut set = runtime_core::diagnostic::TokenSet::EMPTY;
+        match pat {
+            Pat::Tok(kind) => set.insert(*kind),
+            Pat::Seq(items) => {
+                for item in items {
+                    set.union(&self.first_set_rec(item, visited));
+                    if !self.nullable_rec(item, visited) {
+                        break;
+                    }
+                }
+            }
+            Pat::Alt(alternatives) => {
+                for alternative in alternatives {
+                    set.union(&self.first_set_rec(alternative, visited));
+                }
+            }
+            Pat::Opt(inner) | Pat::Rep(inner) | Pat::Node(_, inner) => {
+                let inner_set = self.first_set_rec(inner, visited);
+                set.union(&inner_set);
+            }
+            Pat::Rule(id) => {
+                if visited.insert(*id) {
+                    let body = &self.rule(*id).body;
+                    set.union(&self.first_set_rec(body, visited));
+                    visited.remove(id);
+                }
+            }
+            Pat::Expr(id) => {
+                let table = self.expr(*id);
+                set.union(&self.first_set_rec(&table.atom, visited));
+                for unary in table.prefix.iter().chain(table.postfix.iter()) {
+                    set.insert(unary.token);
+                }
+                if let Some((open, _)) = table.group {
+                    set.insert(open);
+                }
+            }
+            Pat::Peek { tok, .. } => set.insert(*tok),
+            Pat::PeekSet { toks, .. } => {
+                for tok in toks {
+                    set.insert(*tok);
+                }
+            }
+            // A recovery step has no expectation of its own — it fires
+            // precisely because nothing expected matched.
+            Pat::Recover => {}
+        }
+        set
+    }
+
+    /// Whether `pat` can match empty (the FIRST-set walk's continuation
+    /// rule for `Seq` items). Revisited rules count as nullable so a
+    /// self-referencing body cannot loop the walk.
+    fn nullable_rec(&self, pat: &Pat, visited: &mut std::collections::BTreeSet<u16>) -> bool {
+        match pat {
+            Pat::Tok(_) | Pat::Peek { .. } | Pat::PeekSet { .. } | Pat::Recover | Pat::Expr(_) => {
+                false
+            }
+            Pat::Opt(_) | Pat::Rep(_) => true,
+            Pat::Node(_, inner) => self.nullable_rec(inner, visited),
+            Pat::Seq(items) => items.iter().all(|item| self.nullable_rec(item, visited)),
+            Pat::Alt(alternatives) => alternatives
+                .iter()
+                .any(|alt| self.nullable_rec(alt, visited)),
+            Pat::Rule(id) => {
+                if !visited.insert(*id) {
+                    return true;
+                }
+                let body = &self.rule(*id).body;
+                let nullable = self.nullable_rec(body, visited);
+                visited.remove(id);
+                nullable
+            }
+        }
+    }
 }
