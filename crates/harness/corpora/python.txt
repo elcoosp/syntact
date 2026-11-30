@@ -1,0 +1,40 @@
+# python conformance corpus (the §11.3 coverage snapshot's python rows)
+=== assignments
+tolerated 0
+---
+x = 0x1F + 0b1010_1010
+a, b = 1, 2
+x += 1
+=== expressions
+tolerated 0
+---
+x = a if b else c
+x = a ** b ** c
+y = obj.attr.method(1, k=2)
+=== containers
+tolerated 0
+---
+x = [1, [2, [3]]]
+d = {"k": 1, "j": 2}
+s = {1, 2, 3}
+t = (1,)
+=== imports
+tolerated 0
+---
+import os.path as p, sys
+from ..pkg.mod import y as z
+from os import (path, sep)
+=== strings
+tolerated 0
+---
+x = '''multi
+line'''
+z = r'raw \d+'
+=== missing-value
+tolerated 1
+---
+x =
+=== garbage-value
+tolerated 1
+---
+x = @
