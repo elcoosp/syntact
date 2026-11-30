@@ -46,5 +46,26 @@ pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNod
     reference::parse(source)
 }
 
+/// The pack's [`Language`](runtime_core::language::Language) identity
+/// (roadmap §8's "traits (runtime-core)" sketch block): the trait face of
+/// this pack — the same lossless parse behind the typed seam, tagged with
+/// the runtime ABI it was built against.
+pub struct Json;
+
+impl runtime_core::language::Language for Json {
+    const NAME: &'static str = "json";
+    const ABI: runtime_core::language::AbiTag = runtime_core::language::AbiTag::RUNTIME;
+    type Green = std::sync::Arc<runtime_core::tree::GreenNode>;
+
+    fn parse(source: &str) -> Result<Self::Green, runtime_core::query::ParseFailure> {
+        crate::parse(source).map_err(runtime_core::query::ParseFailure::from)
+    }
+}
+
+/// §9.5's compile-time check ("pin `runtime-core` by semver + `AbiTag`
+/// (compile-time check)"): a pack tagged with a foreign ABI tag refuses
+/// to compile.
+const _: () = <Json as runtime_core::language::Pinned>::PIN;
+
 #[cfg(test)]
 mod tests;
