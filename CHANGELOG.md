@@ -6,6 +6,63 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The ambiguity heatmap — §6.2's fourth output artifact
+
+- **gir-analysis** + **lr-shadow** + **cli**: the determinism report's
+  missing artifact — *"ambiguity heatmap:  per-rule conflict density
+  over corpus profile"* (§6.2 "Output artifacts (all first-class CLI
+  reports)"). Of the four artifacts the score/islands/conflict-report
+  trio rendered, the heatmap alone never existed (`grep -rn heatmap`
+  matched only the plan doc). The dynamic half rides the shadow
+  automaton's own table machine: `lr_shadow::driver::parse_traced` is
+  the plain `parse` machine plus a per-state decision recorder
+  (`StateVisits` — one decision per loop iteration; outcomes provably
+  identical to `parse`), the backend that parses conflicting grammars
+  where the descent lowering refuses. `gir_analysis::heatmap::profile`
+  runs each corpus document through it and attributes every
+  conflict-state decision to the ambiguity marks' rules;
+  `AmbiguityHeatmap::compute` joins that with the report's static
+  attribution (LL(1) sites + marks per rule) into one row per
+  conflict-bearing rule — decisions, density per token, and
+  `profiled=false` for rules the corpus never exercised (latent
+  ambiguity, not measured ambiguity). `syntact conflicts` grows the
+  optional corpus argument (`conflicts grammar.gir FILES…`): each
+  document is scanned into the machine's feed (scanning stops at the
+  first unmatched character) and profiled; rejected documents still
+  count the decisions up to their stop. Deterministic end to end —
+  rule-id-ordered rows, byte-stable rendering. Engine gates:
+  `tests/heatmap.rs` (density pins 0.400/0.600 over the five-token
+  corpus, the unprofiled region, the empty corpus, byte-stable render),
+  `lr-shadow/tests/driver_trace.rs` (traced == plain outcomes,
+  decision-count invariant), `cli/tests/ambiguity.rs` (the corpus rides
+  the same gate; the verdict never softens). Consumer example
+  `crates/cli/examples/heatmap.rs`
+  (`cargo run -p cli --example heatmap`); criterion suite
+  `crates/bench/benches/ambiguity_heatmap.rs` (corpus profile + join
+  over the 64-document fixture).
+
+### The conflict-fix suggestions — §6.2's report line / §9.2's block
+
+- **gir-analysis**: the suggested-fix half of the conflict report —
+  *"conflict report:    1 shift/reduce in `old_ternary`, suggested fix:
+  @pratt(right, 4)"* (§6.2) and §9.2's good-diagnostics block
+  (*"suggestion: right-associativity is standard here — @pratt { assoc
+  = right } (most languages) or wrap the consequent …"*). The report
+  already rendered the two counter-example derivations; the fix was the
+  missing half (reconciliation verdict: `partial`). `gir_analysis::suggest`
+  classifies each ambiguity mark deterministically: an accepted island
+  candidate reports *"island candidate accepted — no fix required"*; a
+  shift/reduce contention renders the §9.2 precedence block (right
+  associativity, the grouping wrap as the alternative reading); a
+  reduce/reduce contention renders the factoring path with the
+  `allow-ambiguous="true"` island route (ADR-007). Each ambiguity now
+  implements `Display` (mark line, two derivations, suggestion), so
+  `syntact conflicts` output carries one fix block per contention.
+  Gates: `tests/suggest.rs` pins the §9.2 wording on a dangling-else
+  shift/reduce fixture, the factoring/island wording on the reduce/
+  reduce fixture, the no-fix wording on the annotated fixture, one
+  block per ambiguity, and byte-stable rendering.
+
 ### The missing markers — §7.5's missing-item tail
 
 - **descent** + **codegen-rust**: the §7.5 recovery sentence's last
