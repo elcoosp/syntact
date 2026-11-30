@@ -266,6 +266,16 @@ pub struct Rule {
 // Grammar
 // ---------------------------------------------------------------------------
 
+/// The IR schema version (roadmap §5.1 principle 5: *"The IR has a schema
+/// version; packages declare `ir_min`/`ir_max`"*): the canonical
+/// revision of the typed shape this crate defines. A `.gir` package may
+/// declare the inclusive range it accepts through the `language` node's
+/// `ir-min=`/`ir-max=` keys; the loader refuses a range that does not
+/// include this constant (forward-compat: keys absent means no
+/// constraint, so old documents load unchanged — the semver policy's
+/// rule 4). A breaking IR change bumps the version.
+pub const SCHEMA_VERSION: u32 = 1;
+
 /// A canonical typed grammar: tokens + rules + metadata, ids interned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grammar {
