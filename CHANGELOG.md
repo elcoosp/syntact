@@ -6,6 +6,66 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The missing markers — §7.5's missing-item tail
+
+- **descent** + **codegen-rust**: the §7.5 recovery sentence's last
+  clause — *"Missing mandatory items become **missing markers** with
+  empty spans at `prev_token_end` (biome/ruff)."* The tree layer has
+  consumed such markers since the §7.6 bookkeeping work (the
+  [`MISSING_KIND`] sentinel rides [`ERROR_COST_PER_MISSING`], renders
+  zero-width, and the pack-LSP outline squiggles it), but no producer
+  existed: the engine's EOF/sync-protected recovery branch closed an
+  empty ERROR node instead. Now the branch emits the marker — a
+  zero-width [`MISSING_KIND`] token event with a clean-range entry at
+  `prev_token_end` — and only placeable garbage (tokens the sync set
+  does not protect) still lands in an ERROR wrap. The diagnostics
+  contract is unchanged: one `Event::Error` + one [`ErrorSite`]
+  (severity, sync-fallback provenance, the mismatch-point expectation)
+  per missing item, so hosts render the same "expected one of …"
+  clause. The generated parser mirrors the engine line for line, so
+  the emitted-crate parity holds byte for byte on the malformed corpus
+  (`emitted_crate_compiles.rs`); `json_parity.rs`'s malformed gate now
+  pins the split — markers for `{"a": }`/`[1, 2`/`[`, ERROR nodes for
+  `tru`/`@#$` — and stays byte-faithful through the tree integration.
+  Engine gates: `tests/missing_markers.rs` (marker at EOF, marker at a
+  sync site leaves the closer unconsumed, the fused superinstruction
+  run equals the generic run, tree render lossless + exactly one
+  [`ERROR_COST_PER_MISSING`] cost). Consumer example
+  `crates/cli/examples/missing_markers.rs`
+  (`cargo run -p cli --example missing_markers`); criterion suite
+  `crates/bench/benches/missing_markers.rs` (recover run 6.6 µs small /
+  59.7 µs medium; marker-bearing tree build+render 17.5 µs small /
+  160.8 µs medium over the 16/160-object fixtures).
+
+### The red-layer zipper cursor — §7.6's red half / §8's `.red()`
+
+- **runtime-core**: [`view::red`] — the §7.6 sentence *"Red layer:
+  RA-style refcounted zipper cursor (parent/index/offset), created on
+  traversal, freed at rc 0 — the default and cheapest view"* and the
+  §8 sketch's `parsed.tree().red()` line. Issue 008 shipped the green
+  half (builder, interning, render); the navigation layer never
+  landed — `view` had only the forward-only [`GreenCursor`], and every
+  parent/sibling/span query degenerated into an O(subtree)
+  [`node_span`] re-walk. [`RedNode`] carries the traversal-derived
+  state instead: each cursor step holds `(parent, index, offset)` as a
+  refcounted link (one `Arc` per step, ancestors shared), so
+  [`parent`]/[`child`]/[`next_sibling`]/[`prev_sibling`]/[`span`] are
+  O(1), token leaves surface per-position through [`tokens`] with
+  ranges from the same accumulated offsets, and [`is_error`]/[
+  `is_missing`] project the sentinels the LSP outline greps for. The
+  zero-`unsafe` kernel posture holds (no `NonNull` parent tricks — the
+  green layer is already fully `Arc`-shared). The gate
+  (`tests/red_cursor.rs`) pins the span agreement with the green-side
+  recomputation on every walked node, the `parent.child(index)`
+  pointer roundtrip, the rc-0 release after cursors drop, and the
+  error-flag projection on a malformed document. Consumer example
+  `crates/runtime-core/examples/red_zipper.rs`
+  (`cargo run -p runtime-core --example red_zipper`); criterion suite
+  `crates/bench/benches/red_cursor.rs` pairs with `green_cursor.rs` —
+  the zipper descent with span queries runs 3.99 µs small / 52.2 µs
+  medium / 1.00 ms steady against the per-node re-walk baseline's
+  18.9 µs / 2.33 ms / 120 ms (4.7×/45×/120× on the shared fixtures).
+
 ### The per-node error bookkeeping and the change marks — §7.6
 
 - **runtime-core**: [`tree`] — the §7.6 bookkeeping sentence: *"Error/
