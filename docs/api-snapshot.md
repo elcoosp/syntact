@@ -219,6 +219,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/desc.rs: pub sync: Vec<u16>,
 - src/desc.rs: pub insert: Vec<u16>,
 - src/desc.rs: pub fragile: bool,
+- src/desc.rs: pub reuse: bool,
 - src/desc.rs: pub margin: Option<u32>,
 - src/desc.rs: pub mode_hook: Option<u16>,
 - src/desc.rs: pub struct PrattDesc {
@@ -800,6 +801,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/engine.rs: pub fn incremental_edit_with_region(
 - src/engine.rs: pub fn incremental_edit_with_region_safety(
 - src/engine.rs: pub fn incremental_edit_with_region_margin(
+- src/engine.rs: pub fn incremental_edit_with_region_boundary(
 - src/engine.rs: pub fn shift_range(range: &Range<u32>, delta: i64) -> Range<u32> {
 - src/engine.rs: pub fn reused_subtree_bytes(tokens: &[(u16, Range<u32>)], changed: &[Range<usize>]) -> usize {
 - src/lib.rs: pub mod diff;
