@@ -30,6 +30,7 @@ fn for_language_derives_the_entry_from_the_trait() {
         packs_json::reference::parse_events,
         packs_json::reference::error_message,
         packs_json::reference::ROOT_KIND,
+        packs_json::kinds::KIND_NAMES,
     );
     assert_eq!(
         entry.name,
