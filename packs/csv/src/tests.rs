@@ -265,3 +265,85 @@ fn diag_messages_match_their_seven75_details() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// The lex-mode facet (§9.3's "lexer mode stack" data): one contract,
+// two engines — the mode-lexer view agrees with the reference parse.
+
+/// The reference parse's QUOTED-region runs in the facet's mirror: the
+/// opening quote is scanned in the base mode (the push applies after
+/// the match), and the closing quote is scanned IN the pushed mode (the
+/// pop applies after it) — so a quoted token maps to `[start+1, end)`.
+/// An unterminated-quote error region runs to EOF with no closing
+/// quote; the facet takes the same boundary.
+fn reference_quoted_bodies(source: &str) -> Vec<(u32, u32)> {
+    let (_, tokens, _) = parse_events(source);
+    tokens
+        .iter()
+        .filter(|(kind, range)| match kind {
+            k if *k == tk::QUOTED => range.len() >= 2,
+            // Unterminated-quote regions only: the pack's other error
+            // shape (junk after a field) never starts at a quote.
+            k if *k == runtime_core::ERROR_KIND => {
+                range.start != u32::MAX
+                    && usize::try_from(range.start)
+                        .is_ok_and(|start| source.as_bytes().get(start) == Some(&b'"'))
+            }
+            _ => false,
+        })
+        .map(|(_, range)| (range.start + 1, range.end))
+        .collect()
+}
+
+/// The facet's pushed-mode runs (the depth ≥ 2 spans, flattened).
+fn facet_quoted_runs(source: &str) -> Vec<(u32, u32)> {
+    crate::modes::mode_spans(source)
+        .into_iter()
+        .filter(|(_, mode, depth)| *depth >= 2 && *mode == 1)
+        .map(|(range, _, _)| (range.start, range.end))
+        .collect()
+}
+
+#[test]
+fn the_mode_view_agrees_with_the_reference_quoted_regions() {
+    // Valid families from the corpus: terminated quotes (including
+    // `""` escapes and line-spanning quotes), empty fields, and an
+    // unterminated quote — one contract, two engines, byte for byte.
+    for (source, budget) in CORPUS {
+        let reference = reference_quoted_bodies(source);
+        let facet = facet_quoted_runs(source);
+        assert_eq!(
+            facet, reference,
+            "the mode view must equal the reference QUOTED bodies on {source:?}"
+        );
+        let _ = budget; // the tolerated-error budget belongs to the parse suites
+    }
+}
+
+#[test]
+fn the_mode_view_names_its_modes_in_id_order() {
+    assert_eq!(crate::modes::MODE_NAMES, ["csv", "quoted"]);
+    // The timeline's mode ids never exceed the declared table.
+    for (source, _) in CORPUS {
+        for (_, mode, depth) in crate::modes::mode_spans(source) {
+            assert!(
+                usize::from(mode) < crate::modes::MODE_NAMES.len(),
+                "mode {mode} is undeclared on {source:?}"
+            );
+            assert!(depth >= 1, "the base mode alone is depth 1");
+        }
+    }
+}
+
+#[test]
+fn an_unterminated_quote_stays_in_the_pushed_mode_to_eof() {
+    let source = "a,\"bcd";
+    let spans = crate::modes::mode_spans(source);
+    let last = spans.last().expect("non-empty source has spans");
+    assert_eq!(
+        (last.0.start, last.0.end),
+        (3, 6),
+        "the pushed mode runs to EOF"
+    );
+    assert_eq!((last.1, last.2), (1, 2), "mode 1 at depth 2");
+}
