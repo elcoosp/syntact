@@ -45,8 +45,17 @@ impl Corpus {
         for line in text.lines() {
             if let Some(header) = line.strip_prefix("===") {
                 if let Some(finished) = name.replace(header.trim().to_owned()) {
+                    // A header whose case never reached a `---` is a
+                    // truncated case, not an empty one: refuse with
+                    // the header named (the documented contract — the
+                    // silent empty-case shape hid authoring mistakes).
+                    let Some(lines) = body.take() else {
+                        return Err(CorpusError(format!(
+                            "case `{finished}` has no `---` body (truncated header)"
+                        )));
+                    };
                     cases.push(Case {
-                        source: join_body(&body.take().unwrap_or_default()),
+                        source: join_body(&lines),
                         name: finished,
                         tolerated,
                     });
@@ -77,8 +86,13 @@ impl Corpus {
             }
         }
         if let Some(finished) = name.take() {
+            let Some(lines) = body else {
+                return Err(CorpusError(format!(
+                    "case `{finished}` has no `---` body (truncated header)"
+                )));
+            };
             cases.push(Case {
-                source: join_body(&body.unwrap_or_default()),
+                source: join_body(&lines),
                 name: finished,
                 tolerated,
             });
