@@ -72,7 +72,11 @@ fn package_dir(files: &[(&str, &str)]) -> std::path::PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("package root");
     for (name, text) in files {
-        fs::write(dir.join(name), text).expect("package file write");
+        let path = dir.join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("nested package dir");
+        }
+        fs::write(&path, text).expect("package file write");
     }
     dir
 }
@@ -206,4 +210,115 @@ fn a_package_build_emits_the_compiling_crate() {
     let lib = out.join("src").join("lib.rs");
     assert!(lib.exists(), "the emitted crate carries src/lib.rs");
     fs::remove_dir_all(&out).expect("cleanup");
+}
+
+/// The harness corpus format (issue 017): `=== name`, `tolerated N`,
+/// `---`, verbatim body — the §5.2 `corpus/` file's content.
+const CORPUS_CASE: &str = "=== clean object\ntolerated 0\n---\n{\"name\": \"syntact\"}\n";
+
+/// A malformed JSON corpus case: both backends reject it (the
+/// differential verdict agrees on rejection), but the case declares a
+/// `tolerated 0` budget the descent engine's error count exceeds.
+const OVER_BUDGET_CASE: &str = "=== broken object\ntolerated 0\n---\n{\"a\": }\n";
+
+/// The same broken case with a budget its error count fits.
+const WITHIN_BUDGET_CASE: &str = "=== broken object\ntolerated 2\n---\n{\"a\": }\n";
+
+/// A corpus file whose text is not the corpus format: the `tolerated`
+/// meta is not a number (the format's one refusal, issue 017).
+const BAD_FORMAT_CASE: &str = "=== header only\ntolerated many\n---\n{}\n";
+
+fn package_with_corpus(bodies: &[(&str, &str)]) -> std::path::PathBuf {
+    let mut files: Vec<(String, String)> = vec![
+        ("manifest.kdl".to_owned(), MANIFEST_KDL.to_owned()),
+        ("grammar.kdl".to_owned(), GRAMMAR_KDL.to_owned()),
+        ("tokens.kdl".to_owned(), TOKENS_KDL.to_owned()),
+    ];
+    for (name, text) in bodies {
+        files.push((format!("corpus/{name}"), (*text).to_owned()));
+    }
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    let dir = package_dir(&refs);
+    fs::create_dir_all(dir.join("corpus")).expect("corpus dir");
+    dir
+}
+
+#[test]
+fn test_all_runs_the_package_corpus_without_explicit_documents() {
+    // §5.2's *"corpus/ — conformance cases (+ expectations)"*: the
+    // package declares its corpus, `test-all` consumes it when no
+    // FILE arguments are given — the documents the §7.4 oracle runs
+    // over come from the package, not the command line.
+    let dir = package_with_corpus(&[("objects.corpus", CORPUS_CASE)]);
+    let path = dir.to_str().expect("path");
+    assert_eq!(
+        cli::run(["test-all", path]).expect("runs"),
+        cli::OK,
+        "the declared corpus is the differential run's documents"
+    );
+    // Explicit documents still win when they are given.
+    let doc = temp_file("explicit.json", GOOD_JSON);
+    assert_eq!(
+        cli::run(["test-all", path, doc.to_str().expect("doc path")]).expect("runs"),
+        cli::OK
+    );
+}
+
+#[test]
+fn test_all_enforces_the_corpus_budgets() {
+    // The corpus format's `tolerated N` is the case's expectation
+    // (issue 017): a case whose descent error count exceeds its
+    // budget is a negative verdict even when the backends agree on
+    // the rejection.
+    let over = package_with_corpus(&[("broken.corpus", OVER_BUDGET_CASE)]);
+    assert_eq!(
+        cli::run(["test-all", over.to_str().expect("path")]).expect("runs"),
+        cli::FAIL,
+        "descent errors above the tolerated budget refuse"
+    );
+    let within = package_with_corpus(&[("broken.corpus", WITHIN_BUDGET_CASE)]);
+    assert_eq!(
+        cli::run(["test-all", within.to_str().expect("path")]).expect("runs"),
+        cli::OK,
+        "errors within the budget ride the agreement verdict"
+    );
+}
+
+#[test]
+fn a_corpus_file_off_format_refuses_by_name() {
+    let dir = package_with_corpus(&[("broken.corpus", BAD_FORMAT_CASE)]);
+    assert_eq!(
+        cli::run(["test-all", dir.to_str().expect("path")]).expect("runs"),
+        cli::FAIL,
+        "an unparsable corpus file is content-shaped (exit 1)"
+    );
+}
+
+#[test]
+fn test_all_without_corpus_or_documents_stays_a_usage_error() {
+    let dir = package_dir(&[
+        ("manifest.kdl", MANIFEST_KDL),
+        ("grammar.kdl", GRAMMAR_KDL),
+        ("tokens.kdl", TOKENS_KDL),
+    ]);
+    assert_eq!(
+        cli::run(["test-all", dir.to_str().expect("path")]).expect("runs"),
+        cli::USAGE,
+        "no corpus declared and no documents given — nothing to run"
+    );
+}
+
+#[test]
+fn conflicts_heatmap_rides_the_package_corpus() {
+    // §6.2's ambiguity heatmap is *"per-rule conflict density over the
+    // corpus profile"*: a package's declared corpus is the profile
+    // when no documents are given.
+    let dir = package_with_corpus(&[("objects.corpus", CORPUS_CASE)]);
+    assert_eq!(
+        cli::run(["conflicts", dir.to_str().expect("path")]).expect("runs"),
+        cli::OK
+    );
 }
