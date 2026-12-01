@@ -184,6 +184,7 @@ fn json_desc() -> Desc {
                 fragile: false,
                 margin: None,
                 mode_hook: None,
+                reuse: false,
             },
             // 1: array = `[` (value (`,` value)*)? `]` — guarded by the
             // value FIRST set.
@@ -205,6 +206,7 @@ fn json_desc() -> Desc {
                 fragile: false,
                 margin: None,
                 mode_hook: None,
+                reuse: false,
             },
             // 2: pair = STRING `:` value
             RuleDesc {
@@ -215,6 +217,7 @@ fn json_desc() -> Desc {
                 fragile: false,
                 margin: None,
                 mode_hook: None,
+                reuse: false,
             },
         ],
         exprs: vec![],
@@ -431,6 +434,7 @@ fn mode_hooks_are_pinned_in_the_descriptor() {
             fragile: false,
             margin: None,
             mode_hook: Some(3),
+            reuse: false,
         }],
         exprs: vec![],
         start: Pat::Rule(0),
