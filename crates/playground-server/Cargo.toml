@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 runtime-core.workspace = true
 pack-registry.workspace = true
+query.workspace = true
 
 [dev-dependencies]
 pretty_assertions.workspace = true
