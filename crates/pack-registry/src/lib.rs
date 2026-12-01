@@ -62,6 +62,13 @@ pub struct PackEntry {
     /// stream with (each pack's `ROOT_KIND`) — the kind the conformance
     /// gates' balance check wraps raw streams with.
     pub root_kind: u16,
+    /// The pack's node-kind names in query spelling, in id order (each
+    /// pack's `kinds::KIND_NAMES`) — the canonical name↔id table for
+    /// compiling query text against the pack's own kind space (§7.8's
+    /// build-time kind validation, §9.3's query matcher). Token kinds
+    /// stay unresolvable by name: the documented query subset matches
+    /// nodes, and the `_` wildcard covers token children.
+    pub kind_names: &'static [(&'static str, u16)],
 }
 
 impl PackEntry {
@@ -74,8 +81,8 @@ impl PackEntry {
     /// the §9.5 compile-time ABI pin rides the pack crate's own
     /// `const _: () = <Pack as Pinned>::PIN;` item. Everything the trait
     /// does not carry (LSP identity, event stream, diagnostics, root
-    /// kind) stays an explicit argument — the registry is data, not
-    /// behavior.
+    /// kind, kind names) stays an explicit argument — the registry is
+    /// data, not behavior.
     #[must_use]
     pub fn for_language<L: Language<Green = Arc<GreenNode>>>(
         language_id: &'static str,
@@ -83,6 +90,7 @@ impl PackEntry {
         parse_events: ParseEventsFn,
         error_message: ErrorMessageFn,
         root_kind: u16,
+        kind_names: &'static [(&'static str, u16)],
     ) -> Self {
         Self {
             name: L::NAME,
@@ -92,6 +100,7 @@ impl PackEntry {
             parse_events,
             error_message,
             root_kind,
+            kind_names,
         }
     }
 }
@@ -126,6 +135,7 @@ impl PackRegistry {
             packs_json::reference::parse_events,
             packs_json::reference::error_message,
             packs_json::reference::ROOT_KIND,
+            packs_json::kinds::KIND_NAMES,
         ));
         registry.register(PackEntry::for_language::<packs_toml::Toml>(
             "toml",
@@ -133,6 +143,7 @@ impl PackRegistry {
             packs_toml::reference::parse_events,
             packs_toml::reference::error_message,
             packs_toml::ROOT_KIND,
+            packs_toml::kinds::KIND_NAMES,
         ));
         registry.register(PackEntry::for_language::<packs_python::Python>(
             "python",
@@ -140,6 +151,7 @@ impl PackRegistry {
             packs_python::reference::parse_events,
             packs_python::reference::error_message,
             packs_python::ROOT_KIND,
+            packs_python::kinds::KIND_NAMES,
         ));
         registry.register(PackEntry::for_language::<packs_typescript::TypeScript>(
             "typescript",
@@ -147,6 +159,7 @@ impl PackRegistry {
             packs_typescript::reference::parse_events,
             packs_typescript::reference::error_message,
             packs_typescript::ROOT_KIND,
+            packs_typescript::kinds::KIND_NAMES,
         ));
         registry.register(PackEntry::for_language::<packs_rust::Rust>(
             "rust",
@@ -154,6 +167,7 @@ impl PackRegistry {
             packs_rust::reference::parse_events,
             packs_rust::reference::error_message,
             packs_rust::ROOT_KIND,
+            packs_rust::kinds::KIND_NAMES,
         ));
         registry.register(PackEntry::for_language::<packs_c::C>(
             "c",
@@ -161,6 +175,7 @@ impl PackRegistry {
             packs_c::reference::parse_events,
             packs_c::reference::error_message,
             packs_c::ROOT_KIND,
+            packs_c::kinds::KIND_NAMES,
         ));
         registry.register(PackEntry::for_language::<packs_sql::Sql>(
             "sql",
@@ -168,6 +183,7 @@ impl PackRegistry {
             packs_sql::reference::parse_events,
             packs_sql::reference::error_message,
             packs_sql::ROOT_KIND,
+            packs_sql::kinds::KIND_NAMES,
         ));
         registry.register(PackEntry::for_language::<packs_ini::Ini>(
             "ini",
@@ -175,6 +191,7 @@ impl PackRegistry {
             packs_ini::reference::parse_events,
             packs_ini::reference::error_message,
             packs_ini::ROOT_KIND,
+            packs_ini::kinds::KIND_NAMES,
         ));
         registry.register(PackEntry::for_language::<packs_csv::Csv>(
             "csv",
@@ -182,6 +199,7 @@ impl PackRegistry {
             packs_csv::reference::parse_events,
             packs_csv::reference::error_message,
             packs_csv::ROOT_KIND,
+            packs_csv::kinds::KIND_NAMES,
         ));
         registry.register(PackEntry::for_language::<packs_markdown::Markdown>(
             "markdown",
@@ -189,6 +207,7 @@ impl PackRegistry {
             packs_markdown::reference::parse_events,
             packs_markdown::reference::error_message,
             packs_markdown::ROOT_KIND,
+            packs_markdown::kinds::KIND_NAMES,
         ));
         registry
     }
