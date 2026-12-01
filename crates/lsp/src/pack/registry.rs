@@ -68,6 +68,8 @@ mod tests {
             error_message: packs_json::reference::error_message,
             root_kind: packs_json::reference::ROOT_KIND,
             kind_names: packs_json::kinds::KIND_NAMES,
+            lex_modes: None,
+            automaton: None,
         });
         assert_eq!(registry.len(), 1);
         assert_eq!(registry.get("json").expect("registered").name, "json");
