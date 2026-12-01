@@ -25,6 +25,7 @@ pub mod doc;
 pub mod error;
 pub mod loader;
 pub mod lower;
+pub mod package;
 pub mod render;
 
 pub use doc::{
@@ -34,4 +35,8 @@ pub use doc::{
 pub use error::{ByteSpan, SurfaceError, SurfaceWarning};
 pub use loader::{RESERVED_MARKERS, load};
 pub use lower::{assoc_word, load_grammar, load_grammar_with_warnings};
+pub use package::{
+    FileRole, LayoutFile, Manifest, OptLevel, PackageDoc, PackageError, PackageKinds, PackageQuery,
+    PackageWarning, load_package, load_package_grammar,
+};
 pub use render::render;
