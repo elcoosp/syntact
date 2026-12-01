@@ -98,7 +98,8 @@ pub struct EmittedCrate {
     /// The grammar version (for the banner).
     pub grammar_version: String,
     /// The files, in dependency order: Cargo.toml, src/lib.rs,
-    /// src/kinds.rs, src/scanner.rs, src/parser.rs, src/incremental.rs.
+    /// src/kinds.rs, src/scanner.rs, src/parser.rs, src/incremental.rs,
+    /// pgo/manifest.kdl, pgo/pgo.sh.
     pub files: Vec<EmittedFile>,
 }
 
@@ -1013,6 +1014,31 @@ impl<'a> Codegen<'a> {
         let _ = writeln!(
             self.out,
             "pub const RULE_MARGINS: &[(u16, u32)] = {margins_arr};\n"
+        );
+        // The §5.4 row 3 reuse annotation, exported for the crate's
+        // hosts: the node kinds the grammar declares as reuse
+        // boundaries — §6.1 pass 9's reuse-boundary selection (§7.4's
+        // "is_reuse_boundary: bool — valid entry state for subtree
+        // reuse"; §5.3's "objects/arrays are worth reusing"),
+        // consumed by the host's region-reuse gate (a region rooted
+        // outside the declared boundaries is the "value is cheap" half
+        // of §5.3's comment and reparses fresh instead of reusing).
+        let reuse_kinds: Vec<u16> = self
+            .lowered
+            .desc
+            .rules
+            .iter()
+            .filter(|rule| rule.reuse)
+            .map(|rule| rule.node_kind)
+            .collect();
+        let reuse_arr = format_array_u16(&reuse_kinds);
+        let _ = writeln!(
+            self.out,
+            "/// The node kinds declared `reuse=\"true\"` (§5.4 row 3):\n/// reuse boundaries — §6.1 pass 9's selection keys the host's\n/// subtree-reuse bookkeeping on regions rooted here."
+        );
+        let _ = writeln!(
+            self.out,
+            "pub const REUSE_RULE_KINDS: &[u16] = {reuse_arr};\n"
         );
         self.out
             .push_str("/// Interpreter state (mirrors `descent::Engine`).\n");
