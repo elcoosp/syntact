@@ -1306,6 +1306,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub parse_events: ParseEventsFn,
 - src/lib.rs: pub error_message: ErrorMessageFn,
 - src/lib.rs: pub root_kind: u16,
+- src/lib.rs: pub kind_names: &'static [(&'static str, u16)],
 - src/lib.rs: pub fn for_language<L: Language<Green = Arc<GreenNode>>>(
 - src/lib.rs: pub struct PackRegistry {
 - src/lib.rs: pub fn new() -> Self {
@@ -1358,8 +1359,10 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/ui.rs: pub const PAGE: &str = r#"<!DOCTYPE html>
 - src/wire.rs: pub fn json_str(value: &str) -> String {
 - src/wire.rs: pub fn render_parse(pack: &str, tree: Result<Arc<GreenNode>, String>) -> String {
+- src/wire.rs: pub fn render_query(
 - src/wire.rs: pub struct ExtractError;
 - src/wire.rs: pub fn extract_pack_source(body: &str) -> Result<(String, String), ExtractError> {
+- src/wire.rs: pub fn extract_pack_source_query(body: &str) -> Result<(String, String, String), ExtractError> {
 
 ## crates/query
 
@@ -1421,6 +1424,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/query.rs: pub predicates: Vec<Predicate>,
 - src/query.rs: pub prefilter: KindBitset,
 - src/query.rs: pub capture_count: u8,
+- src/query.rs: pub capture_names: Vec<String>,
 - src/query.rs: pub trait KindResolver {
 - src/query.rs: pub struct QueryError {
 - src/query.rs: pub message: String,
@@ -1858,6 +1862,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const SWITCH: u16 = 79;
 - src/lib.rs: pub const CASE_LABEL: u16 = 80;
 - src/lib.rs: pub const GOTO: u16 = 81;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[
 - src/lib.rs: pub mod token_kinds {
 - src/lib.rs: pub const NAME: u16 = 25;
 - src/lib.rs: pub const NUMBER: u16 = 26;
@@ -1932,6 +1937,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod kinds {
 - src/lib.rs: pub const ROW: u16 = 0;
 - src/lib.rs: pub const FIELD: u16 = 1;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[("row", ROW), ("field", FIELD)];
 - src/lib.rs: pub mod token_kinds {
 - src/lib.rs: pub const COMMA: u16 = 2;
 - src/lib.rs: pub const QUOTED: u16 = 3;
@@ -1955,6 +1961,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod kinds {
 - src/lib.rs: pub const SECTION: u16 = 0;
 - src/lib.rs: pub const SETTING: u16 = 1;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[("section", SECTION), ("setting", SETTING)];
 - src/lib.rs: pub mod token_kinds {
 - src/lib.rs: pub const LBRACKET: u16 = 2;
 - src/lib.rs: pub const RBRACKET: u16 = 3;
@@ -1987,6 +1994,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const TRUE: u16 = 5;
 - src/lib.rs: pub const FALSE: u16 = 6;
 - src/lib.rs: pub const NULL: u16 = 7;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/lib.rs: pub struct Json;
 - src/reference.rs: pub mod token_kinds {
@@ -2032,6 +2040,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod kinds {
 - src/lib.rs: pub const HEADING: u16 = 0;
 - src/lib.rs: pub const PARAGRAPH: u16 = 1;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[("heading", HEADING), ("paragraph", PARAGRAPH)];
 - src/lib.rs: pub mod token_kinds {
 - src/lib.rs: pub const ATX: u16 = 2;
 - src/lib.rs: pub const TEXT: u16 = 3;
@@ -2096,6 +2105,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const COMPREHENSION: u16 = 36;
 - src/lib.rs: pub const GENERATOR: u16 = 37;
 - src/lib.rs: pub const FSTRING: u16 = 38;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[
 - src/lib.rs: pub mod token_kinds {
 - src/lib.rs: pub const NAME: u16 = 39;
 - src/lib.rs: pub const NUMBER: u16 = 40;
@@ -2226,6 +2236,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const BODY: u16 = 42;
 - src/lib.rs: pub const MEMBER: u16 = 43;
 - src/lib.rs: pub const USE_TREE: u16 = 44;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[
 - src/lib.rs: pub mod token_kinds {
 - src/lib.rs: pub const NAME: u16 = 45;
 - src/lib.rs: pub const LIFETIME: u16 = 46;
@@ -2332,6 +2343,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const TXN: u16 = 51;
 - src/lib.rs: pub const CREATE_INDEX: u16 = 52;
 - src/lib.rs: pub const CREATE_VIEW: u16 = 53;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[
 - src/lib.rs: pub mod token_kinds {
 - src/lib.rs: pub const WORD: u16 = 22;
 - src/lib.rs: pub const NUMBER: u16 = 23;
@@ -2381,6 +2393,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const KEY: u16 = 3;
 - src/lib.rs: pub const ARRAY: u16 = 4;
 - src/lib.rs: pub const INLINE_TABLE: u16 = 5;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[
 - src/lib.rs: pub mod token_kinds {
 - src/lib.rs: pub const BARE_KEY: u16 = 6;
 - src/lib.rs: pub const STRING: u16 = 7;
@@ -2462,6 +2475,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const YIELD: u16 = 108;
 - src/lib.rs: pub const TRY: u16 = 109;
 - src/lib.rs: pub const DO_WHILE: u16 = 110;
+- src/lib.rs: pub const KIND_NAMES: &[(&str, u16)] = &[
 - src/lib.rs: pub mod token_kinds {
 - src/lib.rs: pub const NAME: u16 = 41;
 - src/lib.rs: pub const NUMBER: u16 = 42;
