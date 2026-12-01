@@ -666,6 +666,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod differential;
 - src/lib.rs: pub mod metrics;
 - src/lib.rs: pub mod runner;
+- src/lib.rs: pub mod trace;
 - src/lib.rs: pub use corpus::{Case, Corpus};
 - src/lib.rs: pub use coverage::{PackCoverage, ParseEventsFn, ParseFn, corpus_text, render_snapshot, run_pack};
 - src/lib.rs: pub use differential::{Differential, token_shape};
@@ -711,6 +712,12 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/runner.rs: pub fn all_green(&self) -> bool {
 - src/runner.rs: pub fn run_case(case: &Case) -> Report {
 - src/runner.rs: pub fn run_corpus(corpus: &crate::corpus::Corpus) -> (Vec<Report>, Summary) {
+- src/trace.rs: pub const TOKEN_NAMES: &[&str] = &[
+- src/trace.rs: pub const EOF_LOOK: u32 = u32::MAX;
+- src/trace.rs: pub fn trace_fixture() -> &'static Grammar {
+- src/trace.rs: pub type TraceRow = (Range<u32>, u32, u16);
+- src/trace.rs: pub type TraceRejection = (u32, u32, Vec<u32>);
+- src/trace.rs: pub fn trace(source: &str) -> (bool, Vec<TraceRow>, Option<TraceRejection>) {
 
 ## crates/importer
 
@@ -854,7 +861,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod token_set;
 - src/lib.rs: pub use dfa::{CharClasses, Dfa};
 - src/lib.rs: pub use masks::{Entry, ExpectedMasks, MaskError};
-- src/lib.rs: pub use modes::{ModeAction, ModeLexer, ModeSpec, ModeToken};
+- src/lib.rs: pub use modes::{ModeAction, ModeLexer, ModeSpan, ModeSpec, ModeToken, ModeTrace};
 - src/lib.rs: pub use nfa::{Fragment, Nfa};
 - src/lib.rs: pub use regex::{LexError, Regex, parse_regex};
 - src/lib.rs: pub use scan::{Lexeme, Scanner, compile};
@@ -877,6 +884,13 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/modes.rs: pub pattern: TokenPattern,
 - src/modes.rs: pub trivia: bool,
 - src/modes.rs: pub action: ModeAction,
+- src/modes.rs: pub struct ModeSpan {
+- src/modes.rs: pub range: Range<u32>,
+- src/modes.rs: pub mode: u16,
+- src/modes.rs: pub depth: usize,
+- src/modes.rs: pub struct ModeTrace {
+- src/modes.rs: pub lexemes: Vec<Lexeme>,
+- src/modes.rs: pub spans: Vec<ModeSpan>,
 - src/modes.rs: pub struct ModeSpec {
 - src/modes.rs: pub tokens: Vec<ModeToken>,
 - src/modes.rs: pub struct ModeLexer {
@@ -885,6 +899,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/modes.rs: pub fn depth(&self) -> usize {
 - src/modes.rs: pub fn longest_match_in(
 - src/modes.rs: pub fn scan(&mut self, source: &str) -> Vec<Lexeme> {
+- src/modes.rs: pub fn scan_traced(&mut self, source: &str) -> ModeTrace {
 - src/modes.rs: pub fn mode_count(&self) -> usize {
 - src/nfa.rs: pub struct Fragment {
 - src/nfa.rs: pub transitions: Vec<Vec<(u32, u32, u32)>>,
@@ -986,10 +1001,16 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/driver.rs: pub shifts: u64,
 - src/driver.rs: pub reduces: u64,
 - src/driver.rs: pub struct StateVisits {
+- src/driver.rs: pub struct StateTimeline {
+- src/driver.rs: pub fn new() -> Self {
+- src/driver.rs: pub fn steps(&self) -> &[(u32, usize)] {
+- src/driver.rs: pub fn len(&self) -> usize {
+- src/driver.rs: pub fn is_empty(&self) -> bool {
 - src/driver.rs: pub fn new() -> Self {
 - src/driver.rs: pub fn disabled() -> Self {
 - src/driver.rs: pub fn get(&self, state: u32) -> u64 {
 - src/driver.rs: pub fn iter(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+- src/driver.rs: pub fn parse_timeline(
 - src/driver.rs: pub fn parse_traced(
 - src/driver.rs: pub fn parse(automaton: &Automaton, tokens: &[Look]) -> ParseOutcome {
 - src/island.rs: pub const MAX_VERSIONS: usize = 6;
@@ -1298,6 +1319,17 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub type ParseFn = fn(&str) -> Result<Arc<GreenNode>, String>;
 - src/lib.rs: pub type ParseEventsFn = fn(&str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize);
 - src/lib.rs: pub type ErrorMessageFn = fn(u32) -> &'static str;
+- src/lib.rs: pub type LexModeSpanRow = (Range<u32>, u16, usize);
+- src/lib.rs: pub type LexModeSpansFn = fn(&str) -> Vec<LexModeSpanRow>;
+- src/lib.rs: pub struct LexModeFacet {
+- src/lib.rs: pub names: &'static [&'static str],
+- src/lib.rs: pub spans: LexModeSpansFn,
+- src/lib.rs: pub type TraceRow = (Range<u32>, u32, u16);
+- src/lib.rs: pub type TraceRejection = (u32, u32, Vec<u32>);
+- src/lib.rs: pub type ParseStateTraceFn = fn(&str) -> (bool, Vec<TraceRow>, Option<TraceRejection>);
+- src/lib.rs: pub struct AutomatonFacet {
+- src/lib.rs: pub token_names: &'static [&'static str],
+- src/lib.rs: pub trace: ParseStateTraceFn,
 - src/lib.rs: pub struct PackEntry {
 - src/lib.rs: pub name: &'static str,
 - src/lib.rs: pub language_id: &'static str,
@@ -1307,7 +1339,11 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub error_message: ErrorMessageFn,
 - src/lib.rs: pub root_kind: u16,
 - src/lib.rs: pub kind_names: &'static [(&'static str, u16)],
+- src/lib.rs: pub lex_modes: Option<LexModeFacet>,
+- src/lib.rs: pub automaton: Option<AutomatonFacet>,
 - src/lib.rs: pub fn for_language<L: Language<Green = Arc<GreenNode>>>(
+- src/lib.rs: pub fn with_automaton(mut self, facet: AutomatonFacet) -> Self {
+- src/lib.rs: pub fn with_lex_modes(mut self, facet: LexModeFacet) -> Self {
 - src/lib.rs: pub struct PackRegistry {
 - src/lib.rs: pub fn new() -> Self {
 - src/lib.rs: pub fn register(&mut self, entry: PackEntry) {
@@ -1372,6 +1408,8 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/wire.rs: pub tree_ns_per_node: Option<f64>,
 - src/wire.rs: pub lossless: bool,
 - src/wire.rs: pub fn render_bench(report: &BenchReport) -> String {
+- src/wire.rs: pub fn render_lex(pack: &str, modes: &[&str], rows: &[(Range<u32>, u16, usize)]) -> String {
+- src/wire.rs: pub fn render_trace(
 - src/wire.rs: pub struct PermalinkError(&'static str);
 - src/wire.rs: pub fn encode_permalink(pack: &str, source: &str) -> String {
 - src/wire.rs: pub fn decode_permalink(segment: &str) -> Result<(String, String), PermalinkError> {
@@ -1950,6 +1988,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 
 ## packs/csv
 
+- src/lib.rs: pub mod modes;
 - src/lib.rs: pub mod reference;
 - src/lib.rs: pub mod kinds {
 - src/lib.rs: pub const ROW: u16 = 0;
@@ -1964,6 +2003,9 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub const ROOT_KIND: u16 = u16::MAX - 5;
 - src/lib.rs: pub fn parse(source: &str) -> Result<std::sync::Arc<runtime_core::tree::GreenNode>, String> {
 - src/lib.rs: pub struct Csv;
+- src/modes.rs: pub const MODE_NAMES: &[&str] = &["csv", "quoted"];
+- src/modes.rs: pub type ModeSpanRow = (Range<u32>, u16, usize);
+- src/modes.rs: pub fn mode_spans(source: &str) -> Vec<ModeSpanRow> {
 - src/reference.rs: pub const DIAG_SYNTAX: u32 = 0;
 - src/reference.rs: pub const DIAG_JUNK: u32 = 1;
 - src/reference.rs: pub static DIAG_DETAILS: &[ErrorDetail] = &[
