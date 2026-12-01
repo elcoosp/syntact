@@ -40,6 +40,11 @@ pub struct CorpusDoc {
     pub name: String,
     /// The document source.
     pub source: String,
+    /// The document's tolerated-error budget (the §5.2 `corpus/`
+    /// format's `tolerated N` line, issue 017) — `None` when the
+    /// documents came from the command line (no expectation
+    /// declared) or from a grammar without a package corpus.
+    pub tolerated: Option<usize>,
 }
 
 /// A named refusal — the command layer maps every variant to a usage
@@ -92,6 +97,9 @@ pub struct DocVerdict {
     pub tokens: usize,
     /// Syntax errors the descent engine reported.
     pub descent_errors: usize,
+    /// The document's tolerated-error budget (`None` when no
+    /// expectation was declared — §5.2's corpus/ cases carry theirs).
+    pub tolerated: Option<usize>,
     /// The descent verdict: a clean derivation of the whole feed (the
     /// nullable-start clause covers the engine's silent zero-progress
     /// close over an empty feed).
@@ -120,6 +128,11 @@ pub struct TestAllReport {
     /// Documents where the backends disagree (the report's negative
     /// verdict — one backend is wrong about the language).
     pub disagreements: usize,
+    /// Documents whose descent error count exceeds their declared
+    /// tolerated-error budget (§5.2's corpus/ "+ expectations" half:
+    /// the case's `tolerated N` line, issue 017) — the report's second
+    /// negative verdict, independent of backend agreement.
+    pub budget_exceeded: usize,
 }
 
 /// Differential-test the descent engine against the table-driven LR(1)
@@ -137,12 +150,21 @@ pub fn run(grammar_text: &str, corpus: &[CorpusDoc]) -> Result<TestAllReport, Te
     let deterministic = first == second;
     let agreements = first.documents.iter().filter(|doc| doc.agree).count();
     let disagreements = first.documents.len() - agreements;
+    let budget_exceeded = first
+        .documents
+        .iter()
+        .filter(|doc| {
+            doc.tolerated
+                .is_some_and(|budget| doc.descent_errors > budget)
+        })
+        .count();
     Ok(TestAllReport {
         grammar: first.grammar_name,
         documents: first.documents,
         deterministic,
         agreements,
         disagreements,
+        budget_exceeded,
     })
 }
 
@@ -217,6 +239,7 @@ fn evaluate(grammar_text: &str, corpus: &[CorpusDoc]) -> Result<Evaluation, Test
             bytes: document.source.len(),
             tokens: feed.len(),
             descent_errors: descent_run.errors,
+            tolerated: document.tolerated,
             descent_valid,
             lr_accepted: lr.accepted,
             lr_error,
@@ -269,6 +292,14 @@ pub fn render_json(report: &TestAllReport) -> String {
         );
         let _ = writeln!(out, "      \"descent_valid\": {},", document.descent_valid);
         let _ = writeln!(out, "      \"lr_accepted\": {},", document.lr_accepted);
+        match document.tolerated {
+            None => {
+                let _ = writeln!(out, "      \"tolerated\": null,");
+            }
+            Some(budget) => {
+                let _ = writeln!(out, "      \"tolerated\": {budget},");
+            }
+        }
         match &document.lr_error {
             None => {
                 let _ = writeln!(out, "      \"lr_error\": null,");
@@ -293,7 +324,8 @@ pub fn render_json(report: &TestAllReport) -> String {
     let _ = writeln!(out, "  ],");
     let _ = writeln!(out, "  \"deterministic\": {},", report.deterministic);
     let _ = writeln!(out, "  \"agreements\": {},", report.agreements);
-    let _ = writeln!(out, "  \"disagreements\": {}", report.disagreements);
+    let _ = writeln!(out, "  \"disagreements\": {},", report.disagreements);
+    let _ = writeln!(out, "  \"budget_exceeded\": {}", report.budget_exceeded);
     let _ = writeln!(out, "}}");
     out
 }
