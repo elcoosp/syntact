@@ -91,7 +91,10 @@ pub fn code_fences(source: &str) -> Vec<CodeFence> {
     let mut fences = Vec::new();
     let mut pos = 0_u32;
     while pos < len {
-        let Some((line_start, line_end, has_newline)) = line_bounds(source, pos) else {
+        // The opening line's `ends_with_newline` half is unused here
+        // (the fence body starts at the line end either way); the
+        // closing line's half is the `whole` range's boundary below.
+        let Some((line_start, line_end, _)) = line_bounds(source, pos) else {
             break;
         };
         let line = &source[line_start as usize..line_end as usize];
@@ -119,7 +122,6 @@ pub fn code_fences(source: &str) -> Vec<CodeFence> {
                 }
                 scan = end2;
             }
-            let _ = has_newline;
             fences.push(CodeFence {
                 info,
                 body: line_end..body_end,
