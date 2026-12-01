@@ -35,6 +35,20 @@ pub mod kinds {
     pub const ARRAY: u16 = 4;
     /// `{ k = v, … }` inline table value.
     pub const INLINE_TABLE: u16 = 5;
+
+    /// The grammar's node-kind names in query spelling (lowercase
+    /// kebab), in id order — the canonical name↔id table the
+    /// registry's kind-name facet serves (§7.8's kind validation,
+    /// §9.3's query matcher; the `kinds` module's node space, the
+    /// established resolver name space — ids strictly ascending).
+    pub const KIND_NAMES: &[(&str, u16)] = &[
+        ("table", TABLE),
+        ("array-table", ARRAY_TABLE),
+        ("key-value", KEY_VALUE),
+        ("key", KEY),
+        ("array", ARRAY),
+        ("inline-table", INLINE_TABLE),
+    ];
 }
 
 /// Token kinds — dense continuation of [`kinds`].
