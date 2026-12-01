@@ -441,19 +441,24 @@ fn cmd_pgo(files: &[String], pack: Option<&str>, out: Option<&str>, json: bool) 
 /// Differential-test the descent engine against the table-driven LR(1)
 /// backend over a corpus (roadmap §7.4): the seam plans and runs, the
 /// command reads the grammar and the corpus documents and renders the
-/// verdict — OK when every document agrees on an independent second run.
+/// verdict — OK when every document agrees on an independent second
+/// run and every §5.2 `corpus/` case's tolerated-error budget holds.
+///
+/// The documents come from the command line's FILE arguments when they
+/// are given; otherwise a §5.2 package's declared `corpus/` files
+/// supply them (*"corpus/ — conformance cases (+ expectations)"*),
+/// each case's `tolerated N` line riding along as its budget (issue
+/// 017's corpus format). A grammar without a declared corpus and no
+/// FILE arguments stays the *"no corpus documents given"* usage
+/// refusal.
 fn cmd_testall(grammar_path: &str, files: &[String], json: bool) -> i32 {
-    if files.is_empty() {
-        eprintln!("test-all: no corpus documents given");
-        return USAGE;
-    }
     // The grammar input is the same seam every grammar-consuming
     // command shares (`check`/`build`/`conflicts`): a directory is a
     // §5.2 package, a file the single document. The oracle itself runs
     // on surface text, so the package's canonical merged document is
     // what feeds it.
-    let grammar_text = match load_grammar_input(grammar_path) {
-        Ok(loaded) => loaded.text,
+    let loaded = match load_grammar_input(grammar_path) {
+        Ok(loaded) => loaded,
         Err(GrammarInputError::Usage(error)) => {
             eprintln!("{error}");
             return USAGE;
@@ -463,24 +468,53 @@ fn cmd_testall(grammar_path: &str, files: &[String], json: bool) -> i32 {
             return FAIL;
         }
     };
-    let mut corpus = Vec::with_capacity(files.len());
-    for file in files {
-        match read_input(file) {
-            Ok(source) => corpus.push(testall::CorpusDoc {
-                name: if file == "-" {
-                    "stdin".to_owned()
-                } else {
-                    file.clone()
-                },
-                source,
-            }),
-            Err(error) => {
-                eprintln!("{error}");
-                return USAGE;
+    let mut corpus = Vec::new();
+    if files.is_empty() {
+        // §5.2's declared corpus: the package's `corpus/` files parse
+        // through the harness's corpus format (issue 017) — the case
+        // rows carry their `tolerated` budget as the expectation. A
+        // format refusal is content-shaped (the file was readable),
+        // so it names the file and stays exit 1.
+        for file in &loaded.corpus {
+            let cases = match harness::corpus::Corpus::parse(&file.text) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    eprintln!("corpus/{}: {error}", file.name);
+                    return FAIL;
+                }
+            };
+            for case in cases.cases() {
+                corpus.push(testall::CorpusDoc {
+                    name: format!("corpus/{}#{}", file.name, case.name),
+                    source: case.source.clone(),
+                    tolerated: Some(case.tolerated),
+                });
+            }
+        }
+        if corpus.is_empty() {
+            eprintln!("test-all: no corpus documents given");
+            return USAGE;
+        }
+    } else {
+        for file in files {
+            match read_input(file) {
+                Ok(source) => corpus.push(testall::CorpusDoc {
+                    name: if file == "-" {
+                        "stdin".to_owned()
+                    } else {
+                        file.clone()
+                    },
+                    source,
+                    tolerated: None,
+                }),
+                Err(error) => {
+                    eprintln!("{error}");
+                    return USAGE;
+                }
             }
         }
     }
-    match testall::run(&grammar_text, &corpus) {
+    match testall::run(&loaded.text, &corpus) {
         Ok(report) => {
             if json {
                 print!("{}", testall::render_json(&report));
@@ -491,7 +525,14 @@ fn cmd_testall(grammar_path: &str, files: &[String], json: bool) -> i32 {
                     report.documents.len()
                 );
                 for document in &report.documents {
-                    let verdict = if document.agree { "ok  " } else { "FAIL" };
+                    let over_budget = document
+                        .tolerated
+                        .is_some_and(|budget| document.descent_errors > budget);
+                    let verdict = if document.agree && !over_budget {
+                        "ok  "
+                    } else {
+                        "FAIL"
+                    };
                     print!(
                         "{verdict} {:<24} {:>5} B {:>4} tokens  ",
                         document.name, document.bytes, document.tokens
@@ -517,9 +558,16 @@ fn cmd_testall(grammar_path: &str, files: &[String], json: bool) -> i32 {
                             document.descent_errors, document.lr_accepted
                         );
                     }
+                    if over_budget {
+                        println!(
+                            "       budget {} descent error(s) > tolerated {} (§5.2 corpus/ case)",
+                            document.descent_errors,
+                            document.tolerated.unwrap_or_default(),
+                        );
+                    }
                 }
                 println!(
-                    "verdict: {}/{} agree, {} — the backends {} each other honest",
+                    "verdict: {}/{} agree, {}, {} — the backends {} each other honest",
                     report.agreements,
                     report.documents.len(),
                     if report.deterministic {
@@ -527,14 +575,19 @@ fn cmd_testall(grammar_path: &str, files: &[String], json: bool) -> i32 {
                     } else {
                         "NON-DETERMINISTIC"
                     },
-                    if report.disagreements == 0 {
+                    if report.budget_exceeded == 0 {
+                        "budgets met"
+                    } else {
+                        "BUDGETS EXCEEDED"
+                    },
+                    if report.disagreements == 0 && report.budget_exceeded == 0 {
                         "keep"
                     } else {
                         "do NOT keep"
                     }
                 );
             }
-            if report.disagreements == 0 && report.deterministic {
+            if report.disagreements == 0 && report.deterministic && report.budget_exceeded == 0 {
                 OK
             } else {
                 FAIL
@@ -958,11 +1011,44 @@ fn cmd_conflicts(grammar_path: &str, files: &[String]) -> i32 {
     let report = gir_analysis::DeterminismReport::compute_with_ambiguities(&grammar, &automaton);
     print!("{report}");
 
-    // The §6.2 ambiguity heatmap rides the corpus when documents are
-    // given: per-rule conflict density over the corpus profile (the
-    // table driver's conflict-state decisions, attributed to rules).
-    if !files.is_empty() {
-        match conflicts_profile(&grammar, &automaton, files) {
+    // The §6.2 ambiguity heatmap rides the corpus: per-rule conflict
+    // density over the corpus profile (the table driver's
+    // conflict-state decisions, attributed to rules). The profile's
+    // documents come from the FILE arguments when they are given,
+    // otherwise from the §5.2 package's declared `corpus/` files
+    // (*"corpus/ — conformance cases (+ expectations)"*), one
+    // document per parsed corpus case.
+    let mut documents: Vec<(String, String)> = Vec::new();
+    if files.is_empty() {
+        for file in &loaded.corpus {
+            match harness::corpus::Corpus::parse(&file.text) {
+                Ok(cases) => {
+                    for case in cases.cases() {
+                        documents.push((
+                            format!("corpus/{}#{}", file.name, case.name),
+                            case.source.clone(),
+                        ));
+                    }
+                }
+                Err(error) => {
+                    eprintln!("corpus/{}: {error}", file.name);
+                    return FAIL;
+                }
+            }
+        }
+    } else {
+        for file in files {
+            match read_input(file) {
+                Ok(text) => documents.push((file.clone(), text)),
+                Err(message) => {
+                    eprintln!("{message}");
+                    return USAGE;
+                }
+            }
+        }
+    }
+    if !documents.is_empty() {
+        match conflicts_profile(&grammar, &automaton, &documents) {
             Ok(profile) => {
                 let heatmap = gir_analysis::AmbiguityHeatmap::compute(&report, &grammar, &profile);
                 print!("{heatmap}");
@@ -996,20 +1082,19 @@ fn cmd_conflicts(grammar_path: &str, files: &[String]) -> i32 {
 /// token; scanning stops at the first unmatched character, so the
 /// machine sees the prefix up to it) and run through
 /// [`lr_shadow::driver`], the backend that parses conflicting grammars —
-/// the descent lowering refuses them.
+/// the descent lowering refuses them. The documents arrive as
+/// (display name, source) pairs — the FILE arguments' texts or the §5.2
+/// package corpus's parsed cases.
 fn conflicts_profile(
     grammar: &Grammar,
     automaton: &lr_shadow::Automaton,
-    files: &[String],
+    documents: &[(String, String)],
 ) -> Result<gir_analysis::ConflictProfile, String> {
     let scanner = lexgen::compile(grammar).map_err(|error| format!("lexer refused: {error}"))?;
-    let mut feeds: Vec<Vec<lr_shadow::Look>> = Vec::with_capacity(files.len());
-    for file in files {
-        let Ok(text) = read_input(file) else {
-            return Err(format!("{file}: unreadable"));
-        };
+    let mut feeds: Vec<Vec<lr_shadow::Look>> = Vec::with_capacity(documents.len());
+    for (_, text) in documents {
         let mut feed: Vec<lr_shadow::Look> = Vec::new();
-        for lexeme in scanner.scan(&text) {
+        for lexeme in scanner.scan(text) {
             match lexeme {
                 lexgen::Lexeme::Token { kind, trivia, .. } => {
                     if !trivia {
@@ -1195,10 +1280,12 @@ fn load_grammar(text: &str) -> Result<Grammar, String> {
 
 /// A loaded grammar input: the canonical IR plus the surface text the
 /// text-shaped consumers (the test-all oracle) re-parse — the merged
-/// document for a package, the file text otherwise.
+/// document for a package, the file text otherwise — plus the §5.2
+/// package's declared `corpus/` files (empty for a single-file load).
 struct GrammarInput {
     grammar: Grammar,
     text: String,
+    corpus: Vec<gir_syntax::PackageCorpus>,
 }
 
 /// A grammar-input refusal with its exit-code class (the CLI's
@@ -1230,7 +1317,11 @@ fn load_grammar_input(path: &str) -> Result<GrammarInput, GrammarInputError> {
     if !std::path::Path::new(path).is_dir() {
         let text = read_input(path).map_err(GrammarInputError::Usage)?;
         let grammar = load_grammar(&text).map_err(GrammarInputError::Verdict)?;
-        return Ok(GrammarInput { grammar, text });
+        return Ok(GrammarInput {
+            grammar,
+            text,
+            corpus: Vec::new(),
+        });
     }
     let package = gir_syntax::load_package(std::path::Path::new(path)).map_err(|error| {
         use gir_syntax::PackageError;
@@ -1242,13 +1333,14 @@ fn load_grammar_input(path: &str) -> Result<GrammarInput, GrammarInputError> {
         }
     })?;
     println!(
-        "package `{}` v{} — opt-level {}, capabilities [{}]; {} package file(s), {} query file(s)",
+        "package `{}` v{} — opt-level {}, capabilities [{}]; {} package file(s), {} query file(s), {} corpus file(s)",
         package.manifest.name,
         package.manifest.version,
         package.manifest.opt_level.as_str(),
         package.manifest.capabilities.join(","),
         package.layout.len(),
         package.queries.len(),
+        package.corpus.len(),
     );
     for warning in &package.package_warnings {
         eprintln!("warning: {warning}");
@@ -1274,7 +1366,12 @@ fn load_grammar_input(path: &str) -> Result<GrammarInput, GrammarInputError> {
         .to_grammar()
         .map_err(|error| GrammarInputError::Verdict(error.to_string()))?;
     let text = gir_syntax::render(&package.doc);
-    Ok(GrammarInput { grammar, text })
+    let corpus = package.corpus;
+    Ok(GrammarInput {
+        grammar,
+        text,
+        corpus,
+    })
 }
 
 #[cfg(test)]
