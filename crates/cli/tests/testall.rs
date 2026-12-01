@@ -64,6 +64,7 @@ fn corpus(entries: &[(&str, &str)]) -> Vec<CorpusDoc> {
         .map(|(name, source)| CorpusDoc {
             name: (*name).to_string(),
             source: (*source).to_string(),
+            tolerated: None,
         })
         .collect()
 }
