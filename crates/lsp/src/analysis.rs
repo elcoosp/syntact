@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use gir_analysis::DeterminismReport;
 use gir_ir::Grammar;
 use gir_syntax::doc::{GirDoc, ItemSurf, RuleDecl, RuleKindSurf};
-use gir_syntax::error::SurfaceError;
+use gir_syntax::error::{SurfaceError, SurfaceWarning};
 use gir_syntax::{ByteSpan, RESERVED_MARKERS};
 use lr_shadow::lower::Look;
 use lr_shadow::{Automaton, ConflictKind};
@@ -485,6 +485,22 @@ impl Document {
                 });
             }
             Ok(surface) => {
+                // The §5.1 forward-compat load findings (unknown
+                // sections) squiggle as warnings — the CLI prints the
+                // same records on stderr; an editor that showed a
+                // forward-compat package as perfectly clean would
+                // disagree with the compiler about the same document
+                // (the section-warnings change's named follow-up).
+                for warning in &surface.warnings {
+                    let span = match warning {
+                        SurfaceWarning::UnknownSection { span, .. } => *span,
+                    };
+                    self.diagnostics.push(Diag {
+                        range: self.line_index.range(&self.text, span),
+                        severity: DiagSeverity::Warning,
+                        message: warning.to_string(),
+                    });
+                }
                 self.symbols = Symbols::of_doc(&surface);
                 self.surface = Some(surface);
                 self.analyze_grammar();
