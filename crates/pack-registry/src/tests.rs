@@ -182,8 +182,84 @@ fn custom_registries_register_in_order() {
         error_message: packs_json::reference::error_message,
         root_kind: packs_json::reference::ROOT_KIND,
         kind_names: packs_json::kinds::KIND_NAMES,
+        lex_modes: None,
+        automaton: None,
     });
     assert_eq!(registry.len(), 1);
     assert_eq!(registry.get("json").expect("registered").name, "json");
     assert!(registry.get("toml").is_none());
+}
+
+// ---------------------------------------------------------------------------
+// The lex-mode facet (§7.3's mode stack, §9.3's "lexer mode stack"
+// pane): opt-in per pack, structural rows, one registered owner.
+
+#[test]
+fn the_csv_pack_declares_the_lex_mode_facet() {
+    let registry = PackRegistry::reference();
+    let entry = registry.get("csv").expect("csv registered");
+    let facet = entry.lex_modes.expect("csv declares its modes");
+    assert_eq!(facet.names, ["csv", "quoted"], "mode names in id order");
+}
+
+#[test]
+fn packs_without_a_mode_model_carry_none() {
+    // JSON has no mode model: the facet stays None and consumers refuse
+    // by name — never an empty stack rendered as if it were data.
+    let registry = PackRegistry::reference();
+    for name in registry.names() {
+        let entry = registry.get(name).expect("registered");
+        if name == "csv" {
+            assert!(entry.lex_modes.is_some(), "{name} declares its modes");
+        } else {
+            assert!(entry.lex_modes.is_none(), "{name} has no mode model");
+        }
+    }
+}
+
+#[test]
+fn the_facet_timeline_partitions_its_source() {
+    let registry = PackRegistry::reference();
+    let entry = registry.get("csv").expect("csv registered");
+    let facet = entry.lex_modes.expect("csv declares its modes");
+    let source = "a,\"b\nc\",d\n";
+    let rows = (facet.spans)(source);
+    assert_ne!(rows, Vec::new(), "the timeline covers the non-empty source");
+    let mut cursor = 0;
+    for (range, mode, depth) in &rows {
+        assert_eq!(range.start, cursor, "rows are contiguous on {source:?}");
+        cursor = range.end;
+        assert!(
+            usize::from(*mode) < facet.names.len(),
+            "mode {mode} is declared"
+        );
+        assert!(*depth >= 1, "the base mode alone is depth 1");
+    }
+    assert_eq!(cursor as usize, source.len(), "rows cover [0, len)");
+    // The quoted run ("b\nc" spans a line) is the pushed mode: it
+    // opens after the opening quote (scanned in base) and runs through
+    // the closing quote (matched in the pushed mode, the pop applies
+    // after) — bytes 3..7.
+    assert!(
+        rows.iter()
+            .any(|(range, mode, depth)| (range.start, range.end) == (3, 7)
+                && *mode == 1
+                && *depth == 2),
+        "the line-spanning quoted run is a pushed run: {rows:?}"
+    );
+}
+
+#[test]
+fn the_facet_is_copyable_registry_data() {
+    // The facet is data, not behavior: an entry clones (Copy) with the
+    // facet riding along, and the timeline stays a pure fn of the
+    // source (same input → same rows).
+    let registry = PackRegistry::reference();
+    let entry = *registry.get("csv").expect("csv registered");
+    let facet = entry.lex_modes.expect("facet");
+    let first = (facet.spans)("a,b\n");
+    let second = (facet.spans)("a,b\n");
+    assert_eq!(first, second, "the timeline is deterministic");
+    let cloned = entry;
+    assert_eq!(cloned.lex_modes.expect("facet clones").names, facet.names);
 }
