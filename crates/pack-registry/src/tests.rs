@@ -181,6 +181,7 @@ fn custom_registries_register_in_order() {
         parse_events: packs_json::reference::parse_events,
         error_message: packs_json::reference::error_message,
         root_kind: packs_json::reference::ROOT_KIND,
+        kind_names: packs_json::kinds::KIND_NAMES,
     });
     assert_eq!(registry.len(), 1);
     assert_eq!(registry.get("json").expect("registered").name, "json");
