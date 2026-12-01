@@ -8,6 +8,8 @@
 //! previous mode, `Switch` replaces the top of the stack, and popping at
 //! the base mode is a sticky no-op (the base mode can never be exited).
 
+use std::ops::Range;
+
 use gir_ir::TokenPattern;
 
 use crate::dfa::Dfa;
@@ -40,6 +42,31 @@ pub struct ModeToken {
     pub trivia: bool,
     /// The mode-stack action applied after this token matches.
     pub action: ModeAction,
+}
+
+/// One maximal byte run scanned in a single `(mode, depth)` stack state
+/// (a [`ModeLexer::scan_traced`] timeline row).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeSpan {
+    /// The byte range the state scanned (transitions land on token
+    /// boundaries, so spans never split a lexeme).
+    pub range: Range<u32>,
+    /// The mode id the bytes were matched in.
+    pub mode: u16,
+    /// The mode-stack depth while the bytes were scanned (the base mode
+    /// alone is depth 1).
+    pub depth: usize,
+}
+
+/// [`ModeLexer::scan_traced`]'s output: the lexemes (`scan`'s output,
+/// exactly — one engine, two outputs) plus the mode-stack timeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeTrace {
+    /// The lexemes the run emitted.
+    pub lexemes: Vec<Lexeme>,
+    /// The maximal `(mode, depth)` runs, in scan order — they partition
+    /// `[0, len)`.
+    pub spans: Vec<ModeSpan>,
 }
 
 /// One mode: its token table (compiled to a DFA sub-table) and actions.
@@ -197,36 +224,74 @@ impl ModeLexer {
     /// Scan the whole source, driving the mode stack as tokens match.
     /// Unmatched characters are one-char [`Lexeme::Error`] lexemes (progress).
     pub fn scan(&mut self, source: &str) -> Vec<Lexeme> {
+        self.scan_traced(source).lexemes
+    }
+
+    /// [`scan`] plus the mode-stack timeline: every maximal byte run the
+    /// scanner covered in one `(mode, depth)` stack state, in scan order
+    /// — the spans partition `[0, len)` (stack transitions land on token
+    /// boundaries and error lexemes never move the stack, so every byte
+    /// stays inside the span of the state that scanned it). This is the
+    /// data the §9.3 "lexer mode stack" pane renders: which bytes the
+    /// lexer read, in which mode, at what stack depth.
+    pub fn scan_traced(&mut self, source: &str) -> ModeTrace {
         let bytes = source.as_bytes();
         let mut lexemes = Vec::new();
+        let mut spans: Vec<ModeSpan> = Vec::new();
+        let mut span_start = 0_u32;
+        let mut span_state = (self.current(), self.depth());
         let mut pos = 0_usize;
         while pos < bytes.len() {
             let matched = self.longest_match_in(self.current(), source, pos);
-            let Some((len, kind, action)) = matched else {
-                let end = char_end(source, pos);
+            let action;
+            let end;
+            if let Some((len, kind, matched_action)) = matched {
+                end = pos + len;
+                let current = self.current();
+                // Recover the local index for the mode-local trivia table.
+                let local = self.modes[current as usize]
+                    .kinds
+                    .iter()
+                    .position(|&k| k == kind)
+                    .unwrap_or(0);
+                lexemes.push(Lexeme::Token {
+                    kind,
+                    range: as_u32(pos)..as_u32(end),
+                    trivia: self.modes[current as usize].trivia[local],
+                });
+                action = matched_action;
+            } else {
+                end = char_end(source, pos);
                 lexemes.push(Lexeme::Error {
                     range: as_u32(pos)..as_u32(end),
                 });
-                pos = end;
-                continue;
-            };
-            let end = pos + len;
-            let current = self.current();
-            // Recover the local index for the mode-local trivia table.
-            let local = self.modes[current as usize]
-                .kinds
-                .iter()
-                .position(|&k| k == kind)
-                .unwrap_or(0);
-            lexemes.push(Lexeme::Token {
-                kind,
-                range: as_u32(pos)..as_u32(end),
-                trivia: self.modes[current as usize].trivia[local],
-            });
+                action = ModeAction::Stay;
+            }
             self.apply(action);
             pos = end;
+            let end32 = as_u32(end);
+            let now = (self.current(), self.depth());
+            if now != span_state {
+                if end32 > span_start {
+                    spans.push(ModeSpan {
+                        range: span_start..end32,
+                        mode: span_state.0,
+                        depth: span_state.1,
+                    });
+                }
+                span_start = end32;
+                span_state = now;
+            }
         }
-        lexemes
+        let len32 = as_u32(bytes.len());
+        if len32 > span_start {
+            spans.push(ModeSpan {
+                range: span_start..len32,
+                mode: span_state.0,
+                depth: span_state.1,
+            });
+        }
+        ModeTrace { lexemes, spans }
     }
 
     /// The number of modes.
