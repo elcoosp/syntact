@@ -6,6 +6,56 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The reuse boundary — §5.4 row 3's `@reuse` end to end
+
+- **descent** + **descent-lower** + **codegen-rust** + **incremental**
+  + **lsp**: the *"`@reuse`, `@fragile`, `margin`, `context_key` |
+  incremental compiler | statement/block-level reuse, 25-char margin"*
+  row's remaining datum. The surface half shipped with issue 030
+  (`reuse="true"` lowers into `gir_ir::Rule::reuse`, "worth reusing
+  incrementally") and the render round-trip re-emits it — but no
+  descriptor carried the flag and nothing consumed it (grep-verified:
+  no `reuse` in `descent-lower`, `codegen-rust`, or `incremental`
+  before this change; the CHANGELOG's fragile and margin entries
+  called the row's first datum "shipped with the surface" while its
+  consumer pass — §6.1 pass 9's *"Reuse-boundary inference — choose
+  node kinds worth parse_state-stamping"*, §7.4's *"is_reuse_boundary:
+  bool — valid entry state for subtree reuse"*, §5.3's *"reuse =
+  [object, array] // value is cheap; objects/arrays are worth
+  reusing"* — had no implementation). Now the flag rides the
+  descriptors (`RuleDesc::reuse`, beside `fragile`), the emitted crate
+  exports the annotated kinds in `REUSE_RULE_KINDS` (the
+  `FRAGILE_RULE_KINDS` discipline inverted: the fragile table lists
+  the regions that must not reuse, this one lists the regions worth
+  reusing), and the reuse engine's region seam consumes the
+  selection: `Engine::incremental_edit_with_region_boundary` takes the
+  host's resolved boundary bit and refuses the reuse credit for a
+  region rooted outside the declared boundaries
+  (`Rejection::UndeclaredReuseBoundary`, hit/reuse counters zeroed,
+  stream still fresh-lex-identical — the issue 030 equivalence gate;
+  an existing `RegionSwitch` refusal stands, the fragile gate's
+  discipline). The refusal is a selection, not a soundness verdict:
+  §5.3's "value is cheap" half — the caller reparses the region fresh
+  instead of keying subtree-reuse bookkeeping on it. `true` is inert
+  (byte for byte the plain region edit), so an unannotated grammar's
+  host — every region a boundary, the §5.4 default-inference column's
+  statement/block-level reuse — keeps today's behavior exactly.
+  Behavioral gate: the same region edit grants the credit on a
+  declared boundary root (fast path hits, tokens reused) and refuses
+  it on an undeclared root with an unchanged stream
+  (`incremental/tests/reuse_boundary.rs`,
+  `descent-lower/tests/reuse_carrier.rs`,
+  `codegen-rust/tests/reuse_emission.rs`). Consumer example
+  `crates/cli/examples/reuse_boundary.rs`
+  (`cargo run -p cli --example reuse_boundary` — the annotation →
+  descriptor → gate wiring); criterion suite
+  `crates/bench/benches/reuse_boundary.rs` (declared pass-through
+  beside the refused undeclared root). The grammar LSP's hover row for
+  `reuse` now states the real contract (the boundary selection and
+  the emitted export) instead of the stamping claim nothing
+  implemented, and the API snapshot is regenerated for the descriptor
+  field, engine method, rejection variant, and emitted export.
+
 ### The playground web UI — §9.3's local-first page over the parse service
 
 - **playground-server** + **bench** + **readme**: the roadmap's
