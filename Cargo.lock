@@ -1017,6 +1017,7 @@ version = "1.1.0"
 dependencies = [
  "pack-registry",
  "pretty_assertions",
+ "query",
  "runtime-core",
 ]
 
