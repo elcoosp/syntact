@@ -49,8 +49,9 @@ fn the_page_carries_the_plan_panes() {
     let resp = route(&registry(), 1024, &get("/"));
     let page = &resp.body;
     // §9.3's pane set: source, tokens, CST with ERROR marks, the
-    // recovery status, the query matcher, and the bench report — each
-    // a distinct pane.
+    // recovery status, the query matcher, the bench report, the lexer
+    // mode stack, and the parse-state trace overlay — each a distinct
+    // pane.
     for marker in [
         "pack-picker",
         "source-pane",
@@ -61,6 +62,10 @@ fn the_page_carries_the_plan_panes() {
         "matches-pane",
         "bench-pane",
         "bench-report",
+        "modes-pane",
+        "mode-stack",
+        "trace-pane",
+        "state-trace",
     ] {
         assert!(page.contains(marker), "pane `{marker}` missing: {page}");
     }
@@ -72,12 +77,16 @@ fn the_page_consumes_the_wire_protocol() {
     let page = &resp.body;
     // The page drives the endpoints the service serves — the parse
     // service plus the §9.3 query-matcher endpoint that feeds the
-    // query pane and the §9.3 bench-button endpoint that feeds the
-    // bench pane.
+    // query pane, the §9.3 bench-button endpoint that feeds the bench
+    // pane, the §9.3 lexer-mode-stack endpoint that feeds the modes
+    // pane, and the §9.3 parse-state trace endpoint that feeds the
+    // trace pane.
     assert!(page.contains("'/packs'"), "pack roster fetch: {page}");
     assert!(page.contains("'/parse'"), "parse fetch: {page}");
     assert!(page.contains("'/query'"), "query fetch: {page}");
     assert!(page.contains("'/bench'"), "bench fetch: {page}");
+    assert!(page.contains("'/lex'"), "lex-mode fetch: {page}");
+    assert!(page.contains("'/trace'"), "state-trace fetch: {page}");
     // The §9.3 permalink pair: the share button mints through
     // POST /permalink, an opened link bootstraps from
     // GET /permalink/<segment> at /p/<segment>.
