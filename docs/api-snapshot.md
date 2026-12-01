@@ -1356,10 +1356,27 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub content_type: &'static str,
 - src/lib.rs: pub body: String,
 - src/lib.rs: pub fn route(registry: &Registry, max_body: usize, req: &Request) -> Response {
+- src/lib.rs: pub const BENCH_ITERS: u32 = 64;
 - src/ui.rs: pub const PAGE: &str = r#"<!DOCTYPE html>
 - src/wire.rs: pub fn json_str(value: &str) -> String {
 - src/wire.rs: pub fn render_parse(pack: &str, tree: Result<Arc<GreenNode>, String>) -> String {
 - src/wire.rs: pub fn render_query(
+- src/wire.rs: pub struct BenchReport {
+- src/wire.rs: pub pack: String,
+- src/wire.rs: pub ok: bool,
+- src/wire.rs: pub bytes: usize,
+- src/wire.rs: pub tokens: usize,
+- src/wire.rs: pub nodes: usize,
+- src/wire.rs: pub iters: u32,
+- src/wire.rs: pub parse_ns_per_byte: f64,
+- src/wire.rs: pub tree_ns_per_node: Option<f64>,
+- src/wire.rs: pub lossless: bool,
+- src/wire.rs: pub fn render_bench(report: &BenchReport) -> String {
+- src/wire.rs: pub struct PermalinkError(&'static str);
+- src/wire.rs: pub fn encode_permalink(pack: &str, source: &str) -> String {
+- src/wire.rs: pub fn decode_permalink(segment: &str) -> Result<(String, String), PermalinkError> {
+- src/wire.rs: pub fn render_permalink(segment: &str) -> String {
+- src/wire.rs: pub fn render_link_target(pack: &str, source: &str) -> String {
 - src/wire.rs: pub struct ExtractError;
 - src/wire.rs: pub fn extract_pack_source(body: &str) -> Result<(String, String), ExtractError> {
 - src/wire.rs: pub fn extract_pack_source_query(body: &str) -> Result<(String, String, String), ExtractError> {
