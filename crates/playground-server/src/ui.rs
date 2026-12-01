@@ -7,14 +7,24 @@
 //! the source, tokens, tree, and status panes — the §9.3 pane set's
 //! first slice: *source, tokens, CST (with trivia/error nodes)* plus
 //! the recovery status (`ok` flips when the tree carries ERROR nodes,
-//! which the tree pane marks) — and `POST /query {pack, source, query}`
+//! which the tree pane marks) — `POST /query {pack, source, query}`
 //! fills the query-matcher pane (§9.3's *"query matcher"*; the pane
 //! compiles the query against the pack's own kind space and lists the
-//! matches with their named captures and source slices).
+//! matches with their named captures and source slices), and
+//! `POST /bench {pack, source}` fills the bench pane (§9.3's *"bench
+//! button"*; the pane reports the measured medians — parse ns/B and
+//! tree-build ns/node over the pasted source — with the losslessness
+//! gate marked), and the permalink pair (§9.3's *"shareable
+//! permalinks"*) shares the state: the share button mints
+//! `POST /permalink {pack, source}` and installs the returned path, a
+//! link opened at `GET /p/<segment>` bootstraps the page from
+//! `GET /permalink/<segment>` and re-parses — the codec lives in the
+//! service ([`crate::wire`]), never re-implemented in the browser.
 //!
 //! A pane the wire still cannot fill (parse-state trace overlay, lexer
-//! mode stack, bench button) is not stubbed — it appears when the
-//! service grows the endpoint that feeds it.
+//! mode stack) is not stubbed — it appears when the service grows the
+//! per-pack data its wire needs (the trace overlay and mode stack wait
+//! on automaton and lex-mode facets the registry does not carry yet).
 //!
 //! ```no_run
 //! use playground_server::{Method, Registry, Request, route};
@@ -30,8 +40,9 @@
 //! assert!(resp.body.starts_with("<!DOCTYPE html>"));
 //! ```
 
-/// The playground page (`GET /`): responsive, self-contained, wired to
-/// `/packs`, `/parse`, and `/query`.
+/// The playground page (`GET /`, also served at `GET /p/<segment>` for
+/// opened permalinks): responsive, self-contained, wired to `/packs`,
+/// `/parse`, `/query`, `/bench`, and the permalink pair.
 pub const PAGE: &str = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -148,6 +159,8 @@ pub const PAGE: &str = r#"<!DOCTYPE html>
   <label for='pack'>pack</label>
   <select id='pack'></select>
   <button id='parse' type='button'>parse</button>
+  <button id='bench' type='button'>bench</button>
+  <button id='share' type='button'>share</button>
 </div>
 
 <textarea id='source-pane' spellcheck='false'
@@ -180,6 +193,11 @@ pub const PAGE: &str = r#"<!DOCTYPE html>
   <pre id='matches-pane'>parse a document, then match</pre>
 </section>
 
+<section class='pane' id='bench-pane'>
+  <h2>bench</h2>
+  <pre id='bench-report'>parse a document, then bench</pre>
+</section>
+
 <script>
 'use strict';
 var packSelect = document.getElementById('pack');
@@ -189,13 +207,14 @@ var tokensEl = document.getElementById('tokens-pane');
 var treeEl = document.getElementById('tree-pane');
 var queryInput = document.getElementById('query-text');
 var matchesEl = document.getElementById('matches-pane');
+var benchEl = document.getElementById('bench-report');
 
 function esc(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function fillPacks() {
-  fetch('/packs').then(function (r) { return r.json(); }).then(function (data) {
+  return fetch('/packs').then(function (r) { return r.json(); }).then(function (data) {
     for (var i = 0; i < data.packs.length; i++) {
       var option = document.createElement('option');
       option.value = data.packs[i];
@@ -205,6 +224,49 @@ function fillPacks() {
     if (data.packs.indexOf('json') >= 0) { packSelect.value = 'json'; }
   }).catch(function () {
     statusEl.textContent = 'pack roster unavailable';
+  });
+}
+
+function restorePermalink() {
+  var path = location.pathname;
+  if (path.indexOf('/p/') !== 0) { return; }
+  var seg = path.slice('/p/'.length);
+  if (!seg) { return; }
+  fetch('/permalink/' + seg).then(function (r) { return r.json(); })
+    .then(function (data) {
+      if (data.error) {
+        statusEl.innerHTML = '<span class=\'bad\'>permalink refused:</span> ' +
+          esc(data.error);
+        return;
+      }
+      packSelect.value = data.pack;
+      if (packSelect.value !== data.pack) {
+        statusEl.innerHTML = '<span class=\'bad\'>permalink refused:</span> ' +
+          esc('unknown pack: ' + data.pack);
+        return;
+      }
+      source.value = data.source;
+      parse();
+    }).catch(function () {
+      statusEl.textContent = 'permalink unavailable';
+    });
+}
+
+function share() {
+  fetch('/permalink', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pack: packSelect.value, source: source.value })
+  }).then(function (r) { return r.json(); }).then(function (data) {
+    if (data.error) {
+      statusEl.innerHTML = '<span class=\'bad\'>refused:</span> ' + esc(data.error);
+      return;
+    }
+    history.pushState(null, '', data.permalink);
+    statusEl.innerHTML = 'permalink: <span class=\'cap\'>' +
+      esc(data.permalink) + '</span> &mdash; share this URL';
+  }).catch(function (err) {
+    statusEl.textContent = 'request failed: ' + err;
   });
 }
 
@@ -299,9 +361,42 @@ function runQuery() {
   });
 }
 
+function runBench() {
+  benchEl.textContent = 'measuring...';
+  fetch('/bench', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pack: packSelect.value, source: source.value })
+  }).then(function (r) { return r.json(); }).then(function (data) {
+    if (data.error) {
+      benchEl.innerHTML = '<span class=\'bad\'>refused:</span> ' + esc(data.error);
+      return;
+    }
+    var tree = data.tree_ns_per_node === null
+      ? 'n/a'
+      : data.tree_ns_per_node + ' ns/node';
+    var verdict = data.ok ? 'clean' : 'recovered (ERROR nodes)';
+    var rows = [
+      'pack ' + esc(data.pack) + ' &mdash; ' + data.bytes + ' B, ' +
+        data.tokens + ' tokens, ' + data.nodes + ' nodes, ' + verdict,
+      'parse ' + data.parse_ns_per_byte + ' ns/B (median of ' +
+        data.iters + ' runs)',
+      'tree build ' + tree,
+      data.lossless
+        ? 'lossless: <span class=\'ok\'>yes</span>'
+        : '<span class=\'bad\'>NOT LOSSLESS</span>'
+    ];
+    benchEl.innerHTML = rows.join('<br>');
+  }).catch(function (err) {
+    benchEl.textContent = 'request failed: ' + err;
+  });
+}
+
 document.getElementById('parse').addEventListener('click', parse);
 document.getElementById('match').addEventListener('click', runQuery);
-fillPacks();
+document.getElementById('bench').addEventListener('click', runBench);
+document.getElementById('share').addEventListener('click', share);
+fillPacks().then(restorePermalink);
 </script>
 </body>
 </html>
