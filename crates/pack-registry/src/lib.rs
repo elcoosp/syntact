@@ -43,6 +43,63 @@ pub type ParseEventsFn = fn(&str) -> (Vec<Event>, Vec<(u16, Range<u32>)>, usize)
 /// the pack's human-readable message (`"syntax error"`, …).
 pub type ErrorMessageFn = fn(u32) -> &'static str;
 
+/// One lex-mode timeline row in the packs' structural shape (the
+/// `kind_names` posture — plain tuples, the pack never depends on the
+/// registry): `(byte range, mode id, stack depth)`. Mode ids index the
+/// facet's [`LexModeFacet::names`] table; the base mode alone is depth
+/// 1.
+pub type LexModeSpanRow = (Range<u32>, u16, usize);
+
+/// A pack's lex-mode timeline entry point (the §9.3 "lexer mode stack"
+/// pane's data): the pack runs its own `lexgen::ModeLexer` over the
+/// source and returns the maximal `(range, mode, depth)` runs in scan
+/// order — the rows partition `[0, len)`.
+pub type LexModeSpansFn = fn(&str) -> Vec<LexModeSpanRow>;
+
+/// A pack's declared lexer modes: the mode names in id order (the
+/// pane's stack labels) plus the timeline entry point that runs them.
+/// Opt-in — packs without a mode model carry `None`, and consumers
+/// refuse by name instead of rendering an empty stack.
+#[derive(Clone, Copy, Debug)]
+pub struct LexModeFacet {
+    /// The declared mode names, in mode-id order.
+    pub names: &'static [&'static str],
+    /// The timeline entry point (see [`LexModeSpansFn`]).
+    pub spans: LexModeSpansFn,
+}
+
+/// One parse-state trace row in the facet's structural shape (the
+/// `kind_names` posture — plain tuples): `(byte range, shadow state
+/// id, token id)`. The token is the lookahead the machine consulted at
+/// that decision (the pseudo-EOF decisions carry the empty range at
+/// source end and the stranger id [`u16::MAX`]).
+pub type TraceRow = (Range<u32>, u32, u16);
+
+/// A machine rejection in the facet's structural shape: `(byte
+/// offset, state, expected Looks)` — the offending feed token's offset
+/// (source end when the pseudo-EOF carried no action), the state the
+/// machine sat in, and the §7.4 expected set as raw `Look` values
+/// (`u32::MAX` is the pseudo-EOF), in the automaton's sorted order.
+pub type TraceRejection = (u32, u32, Vec<u32>);
+
+/// A pack's parse-state trace entry point (the §9.3 "parse-state trace
+/// overlay" pane's data): `(accepted, rows, rejection)` — the pack's
+/// registered shadow automaton driven over the source's token feed.
+pub type ParseStateTraceFn = fn(&str) -> (bool, Vec<TraceRow>, Option<TraceRejection>);
+
+/// A pack's shadow-automaton facet: the trace fixture's token names in
+/// id order (the wire's name resolution for rows and expected sets)
+/// plus the trace entry point. Opt-in — a pack without a registered
+/// automaton carries `None`, and consumers refuse by name instead of
+/// tracing an automaton they do not have.
+#[derive(Clone, Copy, Debug)]
+pub struct AutomatonFacet {
+    /// The token names in the trace's token-id order.
+    pub token_names: &'static [&'static str],
+    /// The trace entry point (see [`ParseStateTraceFn`]).
+    pub trace: ParseStateTraceFn,
+}
+
 /// A registered pack: identity, editor aliases, and the entry points.
 #[derive(Clone, Copy, Debug)]
 pub struct PackEntry {
@@ -69,6 +126,14 @@ pub struct PackEntry {
     /// stay unresolvable by name: the documented query subset matches
     /// nodes, and the `_` wildcard covers token children.
     pub kind_names: &'static [(&'static str, u16)],
+    /// The pack's declared lexer modes (§7.3's mode stack, §9.3's
+    /// "lexer mode stack" pane) — `None` for packs without a mode
+    /// model. Attach with [`PackEntry::with_lex_modes`].
+    pub lex_modes: Option<LexModeFacet>,
+    /// The pack's shadow-automaton facet (§7.4's parse states, §9.3's
+    /// "parse-state trace overlay" pane) — `None` for packs without a
+    /// registered automaton. Attach with [`PackEntry::with_automaton`].
+    pub automaton: Option<AutomatonFacet>,
 }
 
 impl PackEntry {
@@ -101,7 +166,34 @@ impl PackEntry {
             error_message,
             root_kind,
             kind_names,
+            // Facets beyond the trait's shape are opt-in builders —
+            // packs attach them where the data exists.
+            lex_modes: None,
+            automaton: None,
         }
+    }
+
+    /// Attach the pack's shadow-automaton facet (§7.4's parse states,
+    /// §9.3's "parse-state trace overlay" pane): the trace token names
+    /// plus the entry point that drives the pack's registered shadow
+    /// automaton over a source. Builder-style, like
+    /// [`PackEntry::with_lex_modes`].
+    #[must_use]
+    pub fn with_automaton(mut self, facet: AutomatonFacet) -> Self {
+        self.automaton = Some(facet);
+        self
+    }
+
+    /// Attach the pack's lex-mode facet (§7.3's mode stack, §9.3's
+    /// "lexer mode stack" pane): the mode names plus the timeline entry
+    /// point the pack runs over its own `lexgen::ModeLexer` (issue
+    /// 022's engine — the facet is a view, the reference parse stays
+    /// the conformance surface). Builder-style so the ten registrations
+    /// stay one line each and packs without a mode model skip it.
+    #[must_use]
+    pub fn with_lex_modes(mut self, facet: LexModeFacet) -> Self {
+        self.lex_modes = Some(facet);
+        self
     }
 }
 
@@ -129,14 +221,23 @@ impl PackRegistry {
     #[must_use]
     pub fn reference() -> Self {
         let mut registry = Self::new();
-        registry.register(PackEntry::for_language::<packs_json::Json>(
-            "json",
-            &["json"][..],
-            packs_json::reference::parse_events,
-            packs_json::reference::error_message,
-            packs_json::reference::ROOT_KIND,
-            packs_json::kinds::KIND_NAMES,
-        ));
+        registry.register(
+            PackEntry::for_language::<packs_json::Json>(
+                "json",
+                &["json"][..],
+                packs_json::reference::parse_events,
+                packs_json::reference::error_message,
+                packs_json::reference::ROOT_KIND,
+                packs_json::kinds::KIND_NAMES,
+            )
+            // The §7.4 automaton facet: the harness trace fixture's
+            // shadow automaton driven positionally — §9.3's
+            // "parse-state trace overlay" pane's data.
+            .with_automaton(AutomatonFacet {
+                token_names: harness::trace::TOKEN_NAMES,
+                trace: harness::trace::trace,
+            }),
+        );
         registry.register(PackEntry::for_language::<packs_toml::Toml>(
             "toml",
             &["toml"][..],
@@ -193,14 +294,23 @@ impl PackRegistry {
             packs_ini::ROOT_KIND,
             packs_ini::kinds::KIND_NAMES,
         ));
-        registry.register(PackEntry::for_language::<packs_csv::Csv>(
-            "csv",
-            &["csv"][..],
-            packs_csv::reference::parse_events,
-            packs_csv::reference::error_message,
-            packs_csv::ROOT_KIND,
-            packs_csv::kinds::KIND_NAMES,
-        ));
+        registry.register(
+            PackEntry::for_language::<packs_csv::Csv>(
+                "csv",
+                &["csv"][..],
+                packs_csv::reference::parse_events,
+                packs_csv::reference::error_message,
+                packs_csv::ROOT_KIND,
+                packs_csv::kinds::KIND_NAMES,
+            )
+            // The §7.3 mode-stack facet: the pack's declared csv/quoted
+            // modes ride the lexgen mode lexer (issue 022) — §9.3's
+            // "lexer mode stack" pane's data.
+            .with_lex_modes(LexModeFacet {
+                names: packs_csv::modes::MODE_NAMES,
+                spans: packs_csv::modes::mode_spans,
+            }),
+        );
         registry.register(PackEntry::for_language::<packs_markdown::Markdown>(
             "markdown",
             &["md", "markdown"][..],
