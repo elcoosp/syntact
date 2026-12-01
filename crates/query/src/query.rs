@@ -127,6 +127,11 @@ pub struct CompiledQuery {
     pub prefilter: KindBitset,
     /// Number of capture slots allocated.
     pub capture_count: u8,
+    /// The capture names in slot order (`@name` → slot index) — the
+    /// slot→name mapping hosts that report matches need (tree-sitter's
+    /// query captures carry names, not slots). Empty when the query
+    /// binds no captures; length always equals [`Self::capture_count`].
+    pub capture_names: Vec<String>,
 }
 
 /// Resolves kind names to runtime ids.
@@ -182,6 +187,7 @@ pub fn parse(text: &str, resolver: &dyn KindResolver) -> Result<CompiledQuery, Q
         });
     }
     compiled.capture_count = u8::try_from(captures.len()).unwrap_or(u8::MAX);
+    compiled.capture_names = captures;
     Ok(compiled)
 }
 
