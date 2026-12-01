@@ -2,6 +2,7 @@
 //! fixed field order, hand-rolled escaping, no map iteration — the same
 //! request always serializes to the same bytes.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use query::Match;
@@ -199,6 +200,113 @@ pub fn render_bench(report: &BenchReport) -> String {
             report.lossless,
         ),
     );
+    out
+}
+
+/// Render a `/lex` response: pack, the declared mode names, and the
+/// mode-stack timeline (§9.3's "lexer mode stack" pane — each row is a
+/// maximal byte run scanned in one `(mode, depth)` stack state; the
+/// rows partition the source in scan order). Fixed field order — same
+/// request → same bytes.
+#[must_use]
+pub fn render_lex(pack: &str, modes: &[&str], rows: &[(Range<u32>, u16, usize)]) -> String {
+    let mut out = String::new();
+    let _ = std::fmt::Write::write_fmt(
+        &mut out,
+        format_args!("{{\n  \"pack\": {},\n  \"modes\": [", json_str(pack)),
+    );
+    for (index, mode) in modes.iter().enumerate() {
+        let comma = if index + 1 < modes.len() { ", " } else { "" };
+        let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{}{comma}", json_str(mode)));
+    }
+    out.push_str("],\n  \"spans\": [\n");
+    for (index, (range, mode, depth)) in rows.iter().enumerate() {
+        let comma = if index + 1 < rows.len() { "," } else { "" };
+        let _ = std::fmt::Write::write_fmt(
+            &mut out,
+            format_args!(
+                "    {{\"start\": {}, \"end\": {}, \"mode\": {mode}, \"depth\": {depth}}}{comma}\n",
+                range.start, range.end
+            ),
+        );
+    }
+    out.push_str("  ]\n}");
+    out
+}
+
+/// The pseudo-EOF sentinel's raw `Look` value (an expected-set entry
+/// meaning end of input).
+const EOF_LOOK: u32 = u32::MAX;
+
+/// Render a `/trace` response: pack, the trace's token-name table, the
+/// machine verdict, the positional decision rows, and the rejection
+/// with its expected set named through the token table (§9.3's
+/// "parse-state trace overlay" pane). Fixed field order — same request
+/// → same bytes.
+#[must_use]
+pub fn render_trace(
+    pack: &str,
+    token_names: &[&str],
+    accepted: bool,
+    rows: &[(Range<u32>, u32, u16)],
+    rejection: Option<(u32, u32, &[u32])>,
+) -> String {
+    let name_of = |look: u32| -> String {
+        if look == EOF_LOOK {
+            "end of input".to_owned()
+        } else {
+            token_names
+                .get(usize::try_from(look).unwrap_or(usize::MAX))
+                .copied()
+                .unwrap_or("unrecognized")
+                .to_owned()
+        }
+    };
+    let mut out = String::new();
+    let _ = std::fmt::Write::write_fmt(
+        &mut out,
+        format_args!("{{\n  \"pack\": {},\n  \"token_names\": [", json_str(pack)),
+    );
+    for (index, name) in token_names.iter().enumerate() {
+        let comma = if index + 1 < token_names.len() {
+            ", "
+        } else {
+            ""
+        };
+        let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{}{comma}", json_str(name)));
+    }
+    let _ = std::fmt::Write::write_fmt(
+        &mut out,
+        format_args!("],\n  \"accepted\": {accepted},\n  \"steps\": [\n"),
+    );
+    for (index, (range, state, token)) in rows.iter().enumerate() {
+        let comma = if index + 1 < rows.len() { "," } else { "" };
+        let _ = std::fmt::Write::write_fmt(
+            &mut out,
+            format_args!(
+                "    {{\"start\": {}, \"end\": {}, \"state\": {state}, \"token\": {token}}}{comma}\n",
+                range.start, range.end
+            ),
+        );
+    }
+    out.push_str("  ],\n  \"rejection\": ");
+    match rejection {
+        None => out.push_str("null\n}"),
+        Some((offset, state, expected)) => {
+            let _ = std::fmt::Write::write_fmt(
+                &mut out,
+                format_args!("{{\"offset\": {offset}, \"state\": {state}, \"expected\": ["),
+            );
+            for (index, look) in expected.iter().enumerate() {
+                let comma = if index + 1 < expected.len() { ", " } else { "" };
+                let _ = std::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!("{}{comma}", json_str(&name_of(*look))),
+                );
+            }
+            out.push_str("]}\n}");
+        }
+    }
     out
 }
 
