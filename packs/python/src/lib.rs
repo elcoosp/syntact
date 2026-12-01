@@ -139,6 +139,53 @@ pub mod kinds {
     pub const GENERATOR: u16 = 37;
     /// f-string literal (start/middle/interpolations/end inside).
     pub const FSTRING: u16 = 38;
+
+    /// The grammar's node-kind names in query spelling (lowercase
+    /// kebab), in id order — the canonical name↔id table the
+    /// registry's kind-name facet serves (§7.8's kind validation,
+    /// §9.3's query matcher; the `kinds` module's node space, the
+    /// established resolver name space — ids strictly ascending).
+    pub const KIND_NAMES: &[(&str, u16)] = &[
+        ("if", IF),
+        ("else", ELSE),
+        ("while", WHILE),
+        ("for", FOR),
+        ("func-def", FUNC_DEF),
+        ("class-def", CLASS_DEF),
+        ("decorated", DECORATED),
+        ("decorator", DECORATOR),
+        ("params", PARAMS),
+        ("suite", SUITE),
+        ("return", RETURN),
+        ("pass", PASS),
+        ("break", BREAK),
+        ("continue", CONTINUE),
+        ("import", IMPORT),
+        ("from-import", FROM_IMPORT),
+        ("alias", ALIAS),
+        ("del", DEL),
+        ("global", GLOBAL),
+        ("assert", ASSERT),
+        ("raise", RAISE),
+        ("assign", ASSIGN),
+        ("aug-assign", AUG_ASSIGN),
+        ("expr-stmt", EXPR_STMT),
+        ("binop", BINOP),
+        ("unary", UNARY),
+        ("compare", COMPARE),
+        ("conditional", CONDITIONAL),
+        ("call", CALL),
+        ("attribute", ATTRIBUTE),
+        ("subscript", SUBSCRIPT),
+        ("tuple", TUPLE),
+        ("list", LIST),
+        ("set", SET),
+        ("dict", DICT),
+        ("pair", PAIR),
+        ("comprehension", COMPREHENSION),
+        ("generator", GENERATOR),
+        ("fstring", FSTRING),
+    ];
 }
 
 /// Token kinds — dense continuation of [`kinds`].
