@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 runtime-core.workspace = true
+lexgen.workspace = true
 
 [dev-dependencies]
 pretty_assertions.workspace = true
