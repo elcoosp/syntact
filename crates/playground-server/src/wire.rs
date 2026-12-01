@@ -140,6 +140,201 @@ pub fn render_query(
     out
 }
 
+/// One `/bench` measurement: the deterministic document facts plus the
+/// two median timings the §10.1 budget table's registry-measurable rows
+/// report (full parse per byte, events→green tree build per node).
+/// The medians vary by host — the render fixes the *shape*, the caller
+/// fixes the values.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BenchReport {
+    /// The pack that ran.
+    pub pack: String,
+    /// The underlying parse's recovery verdict (`false` when the tree
+    /// carries ERROR nodes — recovery kept it lossless).
+    pub ok: bool,
+    /// Source length in bytes.
+    pub bytes: usize,
+    /// The pack's token count (the parsed tree's token leaves).
+    pub tokens: usize,
+    /// Green-node count of the parsed tree (the implicit root included).
+    pub nodes: usize,
+    /// Timed runs per median (the measurement's own metadata).
+    pub iters: u32,
+    /// Median full-parse cost per byte (ns/B).
+    pub parse_ns_per_byte: f64,
+    /// Median `process → drive_sink → finish` build cost per green node
+    /// (ns/node, trivia excluded — the trivia records are a pack-private
+    /// output, so the row is a lower bound by construction). `null` when
+    /// the pack's event stream failed structural validation — the parse
+    /// row stays honest, the build row reports the defect instead of a
+    /// silently wrong number (the §10.1 row's scope note in the CLI's
+    /// bench report, which this endpoint mirrors over the same seam).
+    pub tree_ns_per_node: Option<f64>,
+    /// `render(parse(x)) == x` — the §3.3 losslessness invariant (§10's
+    /// bench discipline: a bench on a non-lossless parse is a failure).
+    pub lossless: bool,
+}
+
+/// Render a `/bench` response: the measured report. Fixed field order,
+/// three-decimal medians (display precision, not measurement precision);
+/// a missing tree-build row renders `null` (the pane shows n/a) — the
+/// numbers themselves vary by host, the shape never does.
+#[must_use]
+pub fn render_bench(report: &BenchReport) -> String {
+    let tree = report
+        .tree_ns_per_node
+        .map_or_else(|| "null".to_owned(), |v| format!("{v:.3}"));
+    let mut out = String::new();
+    let _ = std::fmt::Write::write_fmt(
+        &mut out,
+        format_args!(
+            "{{\n  \"pack\": {},\n  \"ok\": {},\n  \"bytes\": {},\n  \"tokens\": {},\n  \"nodes\": {},\n  \"iters\": {},\n  \"parse_ns_per_byte\": {:.3},\n  \"tree_ns_per_node\": {tree},\n  \"lossless\": {}\n}}",
+            json_str(&report.pack),
+            report.ok,
+            report.bytes,
+            report.tokens,
+            report.nodes,
+            report.iters,
+            report.parse_ns_per_byte,
+            report.lossless,
+        ),
+    );
+    out
+}
+
+/// The permalink payload version (§9.3's "shareable permalinks"). A
+/// bump means an incompatible payload shape: older links refuse with
+/// `unsupported version` instead of decoding into garbage.
+const PERMALINK_VERSION: u8 = 1;
+
+/// The base64url alphabet (RFC 4648 §5, unpadded) — URL path-safe: no
+/// `/`, no `?`, no `&`, no `=`.
+const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// A permalink segment that could not be restored. The named refusal's
+/// message names the cause (the repo's never-silently-skip convention:
+/// a broken link reports why, it never renders as an empty document).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PermalinkError(&'static str);
+
+impl std::fmt::Display for PermalinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "malformed permalink: {}", self.0)
+    }
+}
+
+impl std::error::Error for PermalinkError {}
+
+/// Encode `(pack, source)` as a permalink path segment: the versioned
+/// payload `[version][pack_len u16 LE][pack bytes][source bytes]`,
+/// base64url unpadded. Deterministic (the same state always mints the
+/// same link bytes) and stateless (the link IS the state — no storage,
+/// no query strings; §9.3's "shareable permalinks" over a std-only
+/// service). The pack name comes from the registry, whose names are
+/// short static strings.
+#[must_use]
+pub fn encode_permalink(pack: &str, source: &str) -> String {
+    let pack_len = u16::try_from(pack.len()).expect("registry pack names are short static strings");
+    let mut payload = Vec::with_capacity(3 + pack.len() + source.len());
+    payload.push(PERMALINK_VERSION);
+    payload.extend_from_slice(&pack_len.to_le_bytes());
+    payload.extend_from_slice(pack.as_bytes());
+    payload.extend_from_slice(source.as_bytes());
+    encode_b64url(&payload)
+}
+
+/// Decode a permalink segment back to `(pack, source)`.
+///
+/// # Errors
+/// [`PermalinkError`] when the segment is not base64url, the payload is
+/// truncated, the version is unknown, the pack length overruns the
+/// payload, or the payload is not UTF-8.
+pub fn decode_permalink(segment: &str) -> Result<(String, String), PermalinkError> {
+    let payload = decode_b64url(segment)?;
+    let version = *payload.first().ok_or(PermalinkError("truncated payload"))?;
+    if version != PERMALINK_VERSION {
+        return Err(PermalinkError("unsupported version"));
+    }
+    if payload.len() < 3 {
+        return Err(PermalinkError("truncated payload"));
+    }
+    let pack_len = usize::from(u16::from_le_bytes([payload[1], payload[2]]));
+    let rest = &payload[3..];
+    if pack_len > rest.len() {
+        return Err(PermalinkError("pack length out of range"));
+    }
+    let pack = std::str::from_utf8(&rest[..pack_len])
+        .map_err(|_| PermalinkError("payload is not utf-8"))?;
+    let source = std::str::from_utf8(&rest[pack_len..])
+        .map_err(|_| PermalinkError("payload is not utf-8"))?;
+    Ok((pack.to_owned(), source.to_owned()))
+}
+
+/// Encode bytes as unpadded base64url.
+fn encode_b64url(payload: &[u8]) -> String {
+    let mut out = String::with_capacity(payload.len().div_ceil(3) * 4);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for &byte in payload {
+        acc = (acc << 8) | u32::from(byte);
+        bits += 8;
+        while bits >= 6 {
+            bits -= 6;
+            let index = ((acc >> bits) & 0x3F) as usize;
+            out.push(B64URL[index] as char);
+        }
+    }
+    if bits > 0 {
+        let index = ((acc << (6 - bits)) & 0x3F) as usize;
+        out.push(B64URL[index] as char);
+    }
+    out
+}
+
+/// Decode unpadded base64url; any char outside the alphabet refuses
+/// (canonical links only — a corrupted link is a named refusal, never
+/// a best-effort decode).
+fn decode_b64url(segment: &str) -> Result<Vec<u8>, PermalinkError> {
+    let mut out = Vec::with_capacity(segment.len() * 3 / 4 + 3);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for ch in segment.bytes() {
+        let value = match ch {
+            b'A'..=b'Z' => u32::from(ch - b'A'),
+            b'a'..=b'z' => u32::from(ch - b'a') + 26,
+            b'0'..=b'9' => u32::from(ch - b'0') + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => return Err(PermalinkError("invalid base64url")),
+        };
+        acc = (acc << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// Render a minted permalink: the shareable path (the browser installs
+/// it with `history.pushState` — the link is the whole state).
+#[must_use]
+pub fn render_permalink(segment: &str) -> String {
+    format!("{{\n  \"permalink\": \"/p/{segment}\"\n}}")
+}
+
+/// Render a restored permalink target: the state the page bootstraps
+/// from (the same JSON shape the `/parse` request carries).
+#[must_use]
+pub fn render_link_target(pack: &str, source: &str) -> String {
+    format!(
+        "{{\n  \"pack\": {},\n  \"source\": {}\n}}",
+        json_str(pack),
+        json_str(source)
+    )
+}
+
 /// Render one green subtree at `level` of pretty-printing, anchored at
 /// `start` (the node's absolute offset — leaves carry no position, so
 /// token ranges derive from the running cursor). Children get a 4-space
