@@ -29,7 +29,7 @@ pub mod token_set;
 
 pub use dfa::{CharClasses, Dfa};
 pub use masks::{Entry, ExpectedMasks, MaskError};
-pub use modes::{ModeAction, ModeLexer, ModeSpec, ModeToken};
+pub use modes::{ModeAction, ModeLexer, ModeSpan, ModeSpec, ModeToken, ModeTrace};
 pub use nfa::{Fragment, Nfa};
 pub use regex::{LexError, Regex, parse_regex};
 pub use scan::{Lexeme, Scanner, compile};
