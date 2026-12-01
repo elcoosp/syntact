@@ -239,6 +239,12 @@ pub struct PackageDoc {
     /// The `queries/*.scm-q` files (§5.2's package layout, §7.8's
     /// build-time validation), sorted by file name for determinism.
     pub queries: Vec<PackageQuery>,
+    /// The `corpus/` files (§5.2's *"corpus/ — conformance cases
+    /// (+ expectations)"*), sorted by file name for determinism. The
+    /// raw text rides verbatim: the corpus format is the consumer's
+    /// (the harness's `=== name` / `tolerated N` / `---` format,
+    /// issue 017), the loader is discovery only.
+    pub corpus: Vec<PackageCorpus>,
 }
 
 /// One `queries/*.scm-q` file (§5.2's layout): its stem and its query
@@ -249,6 +255,20 @@ pub struct PackageQuery {
     /// The file stem (e.g. `"pairs"` for `queries/pairs.scm-q`).
     pub name: String,
     /// The query text.
+    pub text: String,
+}
+
+/// One `corpus/` file (§5.2's *"corpus/ — conformance cases
+/// (+ expectations)"*): its file name and its verbatim text, ready for
+/// `harness::corpus::Corpus::parse` (the consumer's format, issue
+/// 017). The name is the full file name (the corpus format has no
+/// canonical extension, so unlike [`PackageQuery`] there is no stem
+/// to carry).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageCorpus {
+    /// The corpus file's name (e.g. `"pairs.corpus"`).
+    pub name: String,
+    /// The corpus text, verbatim.
     pub text: String,
 }
 
@@ -592,12 +612,14 @@ pub fn load_package(dir: &Path) -> Result<PackageDoc, PackageError> {
     }
     doc.language.dialects = dialects;
     let queries = discover_queries(dir)?;
+    let corpus = discover_corpus(dir)?;
     Ok(PackageDoc {
         manifest,
         doc,
         layout,
         package_warnings,
         queries,
+        corpus,
     })
 }
 
@@ -642,6 +664,39 @@ fn discover_queries(dir: &Path) -> Result<Vec<PackageQuery>, PackageError> {
                 message: error.to_string(),
             })?;
             Ok(PackageQuery { name, text })
+        })
+        .collect()
+}
+
+/// Discover the package's `corpus/` files (§5.2's *"corpus/ —
+/// conformance cases (+ expectations)"*): every regular file in the
+/// directory, sorted by file name for determinism; a missing
+/// `corpus/` directory is an empty list. The raw text rides verbatim
+/// — the corpus format is the consumer's (the harness's, issue 017),
+/// the loader is discovery only.
+///
+/// # Errors
+/// [`PackageError::Read`] when a corpus file exists but cannot be read.
+fn discover_corpus(dir: &Path) -> Result<Vec<PackageCorpus>, PackageError> {
+    let Ok(entries) = fs::read_dir(dir.join("corpus")) else {
+        return Ok(Vec::new());
+    };
+    let mut files: Vec<std::path::PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_file())
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|path| {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            let text = fs::read_to_string(&path).map_err(|error| PackageError::Read {
+                path: path.display().to_string(),
+                message: error.to_string(),
+            })?;
+            Ok(PackageCorpus { name, text })
         })
         .collect()
 }
