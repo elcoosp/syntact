@@ -6,6 +6,68 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The playground's shareable permalinks — §9.3's "shareable permalinks", with the state in the path
+
+- **playground-server** + **readme**: the pane work's named gap closes — §9.3 says the web UI is
+  *"Local-first web UI … with shareable permalinks"*, and grep-verified the service never had
+  any (no permalink anywhere in the tree; the router is stateless with "no query string support").
+  The design follows from the statelessness instead of fighting it: the link **is** the state.
+  `POST /permalink {pack, source}` mints `/p/<segment>` — the versioned payload
+  `[version][pack_len u16 LE][pack][source]`, unpadded base64url (URL path-safe: no `/`, `?`,
+  `&`, `=`), deterministic so the same state always mints the same bytes — and the wire never
+  re-implemented client-side: the page's share button installs the returned path with
+  `history.pushState`, and a link opened at `GET /p/<segment>` serves the same self-contained page,
+  whose bootstrap fetches `GET /permalink/<segment>` and re-parses (the pack option is checked
+  against the roster after restore — an unknown pack names the refusal, never a silent no-op).
+  Refusals keep the service's discipline end to end: minting through the shared 413/400/404 guards
+  (a permalink to an unregistered pack is broken by construction), a broken segment is a **named**
+  refusal — `malformed permalink: invalid base64url / truncated payload / unsupported version /
+  pack length out of range / payload is not utf-8` — never a best-effort decode into garbage, and
+  the restore route refuses an unregistered pack exactly like `/parse`. UTF-8 round-trips (the
+  payload is bytes, the source never re-quoted through a lossy path). Gates:
+  `playground-server/tests/permalink.rs` (the mint/restore round trip with the page-identical
+  `GET /p/<segment>`, byte-determinism, UTF-8/empty/newline sources, the five malformed-segment
+  refusals with their causes, the unregistered-pack refusals on both mint and restore, the
+  405/404/413/400 guards — the hand-decoded base64url vectors documented in the suite), the ui
+  suite's share-button and bootstrap markers; criterion suite
+  `crates/bench/benches/playground_permalink.rs` (`cargo bench -p bench --bench
+  playground_permalink`: the mint and restore round trips beside the codec round trip); consumer
+  example `crates/cli/examples/playground_permalink.rs` (`cargo run -p cli --example
+  playground_permalink` — mint, determinism check, restore, both refusals, through the pure
+  router). API snapshot regenerated consciously (`encode_permalink`, `decode_permalink`,
+  `PermalinkError`, `render_permalink`, `render_link_target`).
+
+### The playground's bench button — §9.3's pane list closes its wireable slice
+
+- **playground-server** + **readme**: the pane list's *"bench button"* — the pane the web UI's doc
+  comment listed as unfillable ("a pane the wire still cannot fill … appears when the service
+  grows the endpoint that feeds it") — is the last pane whose feeder needs nothing the tree does
+  not already ship: `POST /bench {pack, source}` measures the pack's own reference parse over the
+  pasted source through the registry seam. The measurement mirrors the CLI bench report's proven
+  shape (`crates/cli/src/bench.rs`, §10.1's two registry-measurable rows): one untimed parse for
+  the document facts (recovery verdict, token/node counts, the §3.3 losslessness gate — a bench on
+  a non-lossless parse is a failure, so the gate rides every report), the median full-parse cost
+  per byte over 64 timed runs, and the median `process → drive_sink → finish` tree-build cost per
+  node over the pack's own event stream (the stream wrapped in the synthetic root outside the
+  timed region — the row measures the build, not event construction). Scope note, stated in the
+  route's rustdoc: the §10.1 budget *verdicts* stay with `syntact bench` (§9.1 row 4) — the pane
+  reports measurements, not pass/fail gates. The response is deterministic JSON in shape (fixed
+  field order; the medians vary by host, so the suite pins the deterministic fields exactly and
+  the medians' sanity bounds, never values — the honest version of the wire's same-request-same-
+  bytes contract for a timing route). The page grows the pane: the bench button beside parse, the
+  report rows (bytes/tokens/nodes/verdict, parse ns/B with the run count, tree-build ns/node or
+  n/a for a null row, the losslessness mark). Still open from the pane list: the parse-state trace
+  overlay and the lexer mode stack — each waits on the per-pack automaton / lex-mode data the
+  registry does not carry (the only pack automaton is the JSON fixture in `harness::metrics`;
+  no pack runs the lexgen mode lexer yet), so this is the slice that could close end to end.
+  Gates: `playground-server/tests/bench.rs` (the measured report with exact token/node pins for
+  the fixture, the field-order contract across runs, the median sanity bounds, every registered
+  pack lossless, the 405/404/413/400 guards), the ui suite's bench-pane markers; criterion suite
+  `crates/bench/benches/playground_bench.rs` (`cargo bench -p bench --bench playground_bench`);
+  consumer example `crates/cli/examples/playground_bench.rs` (`cargo run -p cli --example
+  playground_bench`). API snapshot regenerated consciously (`BENCH_ITERS`, `wire::BenchReport`,
+  `wire::render_bench`).
+
 ### The playground query matcher — §9.3's pane-list "query matcher", over the endpoint that feeds it
 
 - **pack-registry** + **playground-server** + **query** + **bench** + **readme**: the roadmap's
