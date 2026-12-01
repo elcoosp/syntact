@@ -447,8 +447,21 @@ fn cmd_testall(grammar_path: &str, files: &[String], json: bool) -> i32 {
         eprintln!("test-all: no corpus documents given");
         return USAGE;
     }
-    let Ok(grammar_text) = read_input(grammar_path) else {
-        return USAGE;
+    // The grammar input is the same seam every grammar-consuming
+    // command shares (`check`/`build`/`conflicts`): a directory is a
+    // §5.2 package, a file the single document. The oracle itself runs
+    // on surface text, so the package's canonical merged document is
+    // what feeds it.
+    let grammar_text = match load_grammar_input(grammar_path) {
+        Ok(loaded) => loaded.text,
+        Err(GrammarInputError::Usage(error)) => {
+            eprintln!("{error}");
+            return USAGE;
+        }
+        Err(GrammarInputError::Verdict(error)) => {
+            eprintln!("{error}");
+            return FAIL;
+        }
     };
     let mut corpus = Vec::with_capacity(files.len());
     for file in files {
@@ -698,42 +711,45 @@ fn read_input(path: &str) -> Result<String, String> {
 }
 
 fn cmd_check(file: &str, pack: Option<&str>) -> i32 {
+    let is_grammar = std::path::Path::new(file).is_dir()
+        || std::path::Path::new(file)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("gir"));
+    if is_grammar {
+        let loaded = match load_grammar_input(file) {
+            Ok(loaded) => loaded,
+            Err(GrammarInputError::Usage(error)) => {
+                eprintln!("{error}");
+                return USAGE;
+            }
+            Err(GrammarInputError::Verdict(error)) => {
+                eprintln!("{error}");
+                return FAIL;
+            }
+        };
+        let grammar = loaded.grammar;
+        println!(
+            "grammar `{}` v{}: {} tokens, {} rules — ok",
+            grammar.name,
+            grammar.version,
+            grammar.tokens.len(),
+            grammar.rules.len()
+        );
+        // The §9.1 check row's "full analysis: conflicts,
+        // determinism score" half: the §6.2 aggregate rides the
+        // load verdict (the load verdict stays the exit code —
+        // `syntact conflicts` is the negative-verdict command).
+        let report = gir_analysis::DeterminismReport::compute(&grammar);
+        println!("{}", report.score());
+        let conflicts = report.conflicts.len();
+        if conflicts > 0 {
+            println!("{conflicts} LL(1) conflict site(s) — `syntact conflicts` details them");
+        }
+        return OK;
+    }
     let Ok(text) = read_input(file) else {
         return USAGE;
     };
-    let is_grammar = std::path::Path::new(file)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("gir"));
-    if is_grammar {
-        return match load_grammar(&text) {
-            Ok(grammar) => {
-                println!(
-                    "grammar `{}` v{}: {} tokens, {} rules — ok",
-                    grammar.name,
-                    grammar.version,
-                    grammar.tokens.len(),
-                    grammar.rules.len()
-                );
-                // The §9.1 check row's "full analysis: conflicts,
-                // determinism score" half: the §6.2 aggregate rides the
-                // load verdict (the load verdict stays the exit code —
-                // `syntact conflicts` is the negative-verdict command).
-                let report = gir_analysis::DeterminismReport::compute(&grammar);
-                println!("{}", report.score());
-                let conflicts = report.conflicts.len();
-                if conflicts > 0 {
-                    println!(
-                        "{conflicts} LL(1) conflict site(s) — `syntact conflicts` details them"
-                    );
-                }
-                OK
-            }
-            Err(error) => {
-                eprintln!("{error}");
-                FAIL
-            }
-        };
-    }
     // Document check through the registry (issue 046): `--pack` wins,
     // else the file extension's registered pack; `-` (stdin) has no
     // extension, so it keeps the historical JSON default. Unknown
@@ -798,18 +814,20 @@ fn resolve_pack<'r>(
 }
 
 fn cmd_build(grammar_path: &str, out: Option<&str>) -> i32 {
-    let Ok(text) = read_input(grammar_path) else {
-        return USAGE;
-    };
     // The refusals are named (the CLI never exits silently): each
     // stage's error says what stopped the build.
-    let grammar = match load_grammar(&text) {
-        Ok(grammar) => grammar,
-        Err(error) => {
+    let loaded = match load_grammar_input(grammar_path) {
+        Ok(loaded) => loaded,
+        Err(GrammarInputError::Usage(error)) => {
+            eprintln!("{error}");
+            return USAGE;
+        }
+        Err(GrammarInputError::Verdict(error)) => {
             eprintln!("{error}");
             return FAIL;
         }
     };
+    let grammar = loaded.grammar;
     // Stage 2: lexer compilation (regex → NFA → DFA).
     let scanner = match lexgen::compile(&grammar) {
         Ok(scanner) => scanner,
@@ -921,17 +939,19 @@ fn cmd_build(grammar_path: &str, out: Option<&str>) -> i32 {
 }
 
 fn cmd_conflicts(grammar_path: &str, files: &[String]) -> i32 {
-    let Ok(text) = read_input(grammar_path) else {
-        return USAGE;
-    };
-    let grammar = match load_grammar(&text) {
-        Ok(grammar) => grammar,
-        Err(error) => {
+    let loaded = match load_grammar_input(grammar_path) {
+        Ok(loaded) => loaded,
+        Err(GrammarInputError::Usage(error)) => {
+            eprintln!("{error}");
+            return USAGE;
+        }
+        Err(GrammarInputError::Verdict(error)) => {
             // The refusal is named (the CLI never exits silently).
             eprintln!("{error}");
             return FAIL;
         }
     };
+    let grammar = loaded.grammar;
     // The report rides the automaton so ambiguity marks (roadmap §6.2,
     // ADR-007) render with their two counter-example derivations.
     let automaton = lr_shadow::Automaton::build(&grammar);
@@ -1171,6 +1191,90 @@ fn load_grammar(text: &str) -> Result<Grammar, String> {
         eprintln!("warning: {warning}");
     }
     Ok(grammar)
+}
+
+/// A loaded grammar input: the canonical IR plus the surface text the
+/// text-shaped consumers (the test-all oracle) re-parse — the merged
+/// document for a package, the file text otherwise.
+struct GrammarInput {
+    grammar: Grammar,
+    text: String,
+}
+
+/// A grammar-input refusal with its exit-code class (the CLI's
+/// documented discipline: 2 for usage/IO errors, 1 for a negative
+/// verdict).
+enum GrammarInputError {
+    /// IO-shaped: the input cannot be read, or a required §5.2 package
+    /// file is missing.
+    Usage(String),
+    /// Content-shaped: the readable input refuses to load.
+    Verdict(String),
+}
+
+/// Load the grammar input for the grammar-consuming commands
+/// (`check`/`build`/`conflicts`/`test-all`): a directory is a §5.2
+/// package ([`gir_syntax::load_package`], roadmap §5.2 *"Package
+/// layout (v2)"*), a file the single `.gir` document. Package mode
+/// prints the manifest identity line (name, version, opt-level,
+/// capabilities, file/query counts) and both warning streams to
+/// stderr — the merged document's forward-compat findings plus the
+/// package-structure misplacements — with the load verdict unchanged.
+/// The package's `queries/*.scm-q` patterns validate against the
+/// grammar at load time (§7.8's build-time bullet).
+///
+/// # Errors
+/// [`GrammarInputError::Usage`] for IO-shaped refusals,
+/// [`GrammarInputError::Verdict`] for content ones.
+fn load_grammar_input(path: &str) -> Result<GrammarInput, GrammarInputError> {
+    if !std::path::Path::new(path).is_dir() {
+        let text = read_input(path).map_err(GrammarInputError::Usage)?;
+        let grammar = load_grammar(&text).map_err(GrammarInputError::Verdict)?;
+        return Ok(GrammarInput { grammar, text });
+    }
+    let package = gir_syntax::load_package(std::path::Path::new(path)).map_err(|error| {
+        use gir_syntax::PackageError;
+        match error {
+            PackageError::NotADirectory { .. }
+            | PackageError::Read { .. }
+            | PackageError::MissingFile { .. } => GrammarInputError::Usage(error.to_string()),
+            _ => GrammarInputError::Verdict(error.to_string()),
+        }
+    })?;
+    println!(
+        "package `{}` v{} — opt-level {}, capabilities [{}]; {} package file(s), {} query file(s)",
+        package.manifest.name,
+        package.manifest.version,
+        package.manifest.opt_level.as_str(),
+        package.manifest.capabilities.join(","),
+        package.layout.len(),
+        package.queries.len(),
+    );
+    for warning in &package.package_warnings {
+        eprintln!("warning: {warning}");
+    }
+    for warning in &package.doc.warnings {
+        eprintln!("warning: {warning}");
+    }
+    // §7.8's build-time bullet: *"every pattern in `queries/*.scm-q`
+    // is validated against the grammar (unknown node kinds/fields are
+    // build errors — DX win over tree-sitter where query typos surface
+    // at runtime)"*. Each pattern compiles against the package's own
+    // kind name space (the packs' `KIND_NAMES` convention) — the first
+    // refusal names the file and the byte, the verdict stays exit 1.
+    for query_file in &package.queries {
+        if let Err(error) = query::compile(&query_file.text, &package.kind_resolver()) {
+            return Err(GrammarInputError::Verdict(format!(
+                "queries/{}.scm-q: {} at byte {}",
+                query_file.name, error.message, error.span.start
+            )));
+        }
+    }
+    let grammar = package
+        .to_grammar()
+        .map_err(|error| GrammarInputError::Verdict(error.to_string()))?;
+    let text = gir_syntax::render(&package.doc);
+    Ok(GrammarInput { grammar, text })
 }
 
 #[cfg(test)]
