@@ -43,6 +43,7 @@ fn fixture_desc() -> Desc {
             fragile: false,
             margin: None,
             mode_hook: None,
+            reuse: false,
         }],
         exprs: Vec::new(),
         start: Pat::Seq(vec![Pat::Rule(0), Pat::Rep(Box::new(Pat::Recover))]),
