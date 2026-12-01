@@ -117,6 +117,8 @@ fn a_violating_pack_is_caught() {
         error_message: json_entry().error_message,
         root_kind: packs_json::reference::ROOT_KIND,
         kind_names: packs_json::kinds::KIND_NAMES,
+        lex_modes: None,
+        automaton: None,
     };
     let report = fuzz::run(&entry, &docs(), 16, 1);
     assert!(
@@ -148,6 +150,8 @@ fn safety_violations_are_reported_not_fatal() {
         error_message: json_entry().error_message,
         root_kind: packs_json::reference::ROOT_KIND,
         kind_names: packs_json::kinds::KIND_NAMES,
+        lex_modes: None,
+        automaton: None,
     };
     let report = fuzz::run(&entry, &docs(), 32, 3);
     assert!(
