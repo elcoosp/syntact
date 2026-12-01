@@ -134,6 +134,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/testall.rs: pub struct CorpusDoc {
 - src/testall.rs: pub name: String,
 - src/testall.rs: pub source: String,
+- src/testall.rs: pub tolerated: Option<usize>,
 - src/testall.rs: pub enum TestAllError {
 - src/testall.rs: pub struct LrRejection {
 - src/testall.rs: pub state: u32,
@@ -144,6 +145,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/testall.rs: pub bytes: usize,
 - src/testall.rs: pub tokens: usize,
 - src/testall.rs: pub descent_errors: usize,
+- src/testall.rs: pub tolerated: Option<usize>,
 - src/testall.rs: pub descent_valid: bool,
 - src/testall.rs: pub lr_accepted: bool,
 - src/testall.rs: pub lr_error: Option<LrRejection>,
@@ -154,6 +156,7 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/testall.rs: pub deterministic: bool,
 - src/testall.rs: pub agreements: usize,
 - src/testall.rs: pub disagreements: usize,
+- src/testall.rs: pub budget_exceeded: usize,
 - src/testall.rs: pub fn run(grammar_text: &str, corpus: &[CorpusDoc]) -> Result<TestAllReport, TestAllError> {
 - src/testall.rs: pub fn render_json(report: &TestAllReport) -> String {
 - src/trace.rs: pub struct TraceOp {
@@ -627,7 +630,11 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/package.rs: pub layout: Vec<LayoutFile>,
 - src/package.rs: pub package_warnings: Vec<PackageWarning>,
 - src/package.rs: pub queries: Vec<PackageQuery>,
+- src/package.rs: pub corpus: Vec<PackageCorpus>,
 - src/package.rs: pub struct PackageQuery {
+- src/package.rs: pub name: String,
+- src/package.rs: pub text: String,
+- src/package.rs: pub struct PackageCorpus {
 - src/package.rs: pub name: String,
 - src/package.rs: pub text: String,
 - src/package.rs: pub fn to_grammar(&self) -> Result<Grammar, SurfaceError> {
