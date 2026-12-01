@@ -150,6 +150,10 @@ name = "fragile_gate"
 harness = false
 
 [[bench]]
+name = "reuse_boundary"
+harness = false
+
+[[bench]]
 name = "lookahead_margin"
 harness = false
 
