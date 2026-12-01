@@ -29,6 +29,7 @@ pub mod coverage;
 pub mod differential;
 pub mod metrics;
 pub mod runner;
+pub mod trace;
 
 pub use corpus::{Case, Corpus};
 pub use coverage::{PackCoverage, ParseEventsFn, ParseFn, corpus_text, render_snapshot, run_pack};
