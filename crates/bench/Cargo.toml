@@ -253,5 +253,13 @@ harness = false
 name = "playground_trace"
 harness = false
 
+[[bench]]
+name = "package_load"
+harness = false
+
+[[bench]]
+name = "package_queries"
+harness = false
+
 [lints]
 workspace = true
