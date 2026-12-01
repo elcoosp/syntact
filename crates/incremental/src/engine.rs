@@ -170,6 +170,26 @@ pub enum Rejection {
     /// recorded margin leaves the peeked bytes untouched and the gate
     /// adds nothing.
     LookaheadMargin,
+    /// The region's root rule is not a declared reuse boundary (§5.4
+    /// row 3's `reuse="true"` — §6.1 pass 9's reuse-boundary
+    /// selection, §5.3's incremental block "value is cheap; objects/
+    /// arrays are worth reusing", §7.4's `is_reuse_boundary` "valid
+    /// entry state for subtree reuse"): the host keys its
+    /// subtree-reuse bookkeeping on declared boundaries, and this
+    /// region is not one. Unlike the safety predicates above, the
+    /// refusal is a selection, not a soundness verdict — the stream is
+    /// exactly as trustworthy as ever; reusing it is simply not what
+    /// the grammar declared worth reusing, so the credit is refused
+    /// (hit/reuse counters zeroed) and the returned stream stays
+    /// fresh-lex-identical (the issue 030 equivalence gate): the
+    /// caller reparses the region fresh instead of splicing. The
+    /// annotation reaches the host through the lowering's descriptors
+    /// (`RuleDesc::reuse`) and the emitted crate's `REUSE_RULE_KINDS`
+    /// table — the `FRAGILE_RULE_KINDS` discipline inverted: the
+    /// fragile table lists the regions that must not reuse, this one
+    /// lists the regions worth reusing. An existing, more specific
+    /// refusal ([`Rejection::RegionSwitch`]) stands.
+    UndeclaredReuseBoundary,
 }
 
 /// The engine's product: the new token stream, the stats, and the
@@ -565,6 +585,54 @@ impl Engine<'_> {
         let edit_end = edit.end as u32;
         if edit_start < region_end.saturating_add(recorded_lookahead) && edit_end > region_end {
             outcome.rejection = Some(Rejection::LookaheadMargin);
+            outcome.stats.fast_path_hits = 0;
+            outcome.stats.reused_tokens = 0;
+        }
+        outcome
+    }
+
+    /// §6.1 pass 9's reuse-boundary selection on the region seam (§5.4
+    /// row 3's `reuse` annotation, the row's first datum): a region
+    /// whose root rule the grammar declares `reuse="true"` is a
+    /// declared reuse boundary — §7.4's `is_reuse_boundary` "valid
+    /// entry state for subtree reuse", §5.3's incremental block
+    /// ("reuse = [object, array] // value is cheap; objects/arrays are
+    /// worth reusing") — and keeps the reuse credit. A region rooted
+    /// outside the declared boundaries is refused the credit
+    /// ([`Rejection::UndeclaredReuseBoundary`], hit/reuse counters
+    /// zeroed) while the returned stream stays fresh-lex-identical —
+    /// the refusal is the caller's signal to reparse the region fresh
+    /// instead of keying subtree-reuse bookkeeping on it. The
+    /// annotation reaches the host through the lowering's descriptors
+    /// and the emitted crate's `REUSE_RULE_KINDS` table.
+    ///
+    /// `old_boundary` is the host's resolved bit for the OLD region
+    /// (its root kind ∈ the declared boundary kinds). `true` is inert —
+    /// the gate adds nothing, byte for byte
+    /// [`Engine::incremental_edit_with_region`]'s outcome — so an
+    /// unannotated grammar's host (every region a boundary, the §5.4
+    /// default-inference column's statement/block-level reuse) keeps
+    /// today's behavior exactly. An existing, more specific refusal
+    /// ([`Rejection::RegionSwitch`]) stands (the fragile gate's
+    /// discipline); compose with the fragile/margin gates for §7.7's
+    /// full predicate list, the same caller-side composition every
+    /// region gate uses.
+    #[must_use]
+    pub fn incremental_edit_with_region_boundary(
+        &self,
+        old_source: &str,
+        old_tokens: &[(u16, Range<u32>)],
+        old_region: ContextHash,
+        edit: Edit,
+        brackets: &[(u16, u16)],
+        new_region: ContextHash,
+        old_boundary: bool,
+    ) -> Outcome {
+        let mut outcome = self.incremental_edit_with_region(
+            old_source, old_tokens, old_region, edit, brackets, new_region,
+        );
+        if !old_boundary && outcome.rejection.is_none() {
+            outcome.rejection = Some(Rejection::UndeclaredReuseBoundary);
             outcome.stats.fast_path_hits = 0;
             outcome.stats.reused_tokens = 0;
         }
