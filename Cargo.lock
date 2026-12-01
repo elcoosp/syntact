@@ -543,6 +543,7 @@ dependencies = [
  "gir-ir",
  "kdl",
  "miette",
+ "query",
 ]
 
 [[package]]
