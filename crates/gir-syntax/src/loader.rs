@@ -597,17 +597,17 @@ impl<'t> Loader<'t> {
 // ---------------------------------------------------------------------------
 
 /// The byte span of a node (name through children).
-fn span_of(node: &KdlNode) -> ByteSpan {
+pub(crate) fn span_of(node: &KdlNode) -> ByteSpan {
     ByteSpan::from(node.span())
 }
 
 /// All positional (unnamed) entries of a node.
-fn positional(node: &KdlNode) -> impl Iterator<Item = &KdlEntry> {
+pub(crate) fn positional(node: &KdlNode) -> impl Iterator<Item = &KdlEntry> {
     node.entries().iter().filter(|entry| entry.name().is_none())
 }
 
 /// A named property entry.
-fn prop<'n>(node: &'n KdlNode, key: &str) -> Option<&'n KdlEntry> {
+pub(crate) fn prop<'n>(node: &'n KdlNode, key: &str) -> Option<&'n KdlEntry> {
     node.entries()
         .iter()
         .find(|entry| entry.name().is_some_and(|name| name.value() == key))
@@ -649,7 +649,7 @@ fn flag(node: &KdlNode, key: &str) -> Result<bool, SurfaceError> {
     }
 }
 
-fn as_string(entry: &KdlEntry) -> Result<&str, SurfaceError> {
+pub(crate) fn as_string(entry: &KdlEntry) -> Result<&str, SurfaceError> {
     match entry.value() {
         KdlValue::String(text) => Ok(text),
         _ => Err(SurfaceError::BadValue {
