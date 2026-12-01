@@ -26,6 +26,7 @@ fn main() {
         .map(|(name, source)| cli::testall::CorpusDoc {
             name: (*name).to_string(),
             source: (*source).to_string(),
+            tolerated: None,
         })
         .collect();
 
