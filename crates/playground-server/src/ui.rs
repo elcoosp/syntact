@@ -3,15 +3,17 @@
 //! assets — the std-only service ships it as a string and any browser
 //! renders it offline. The panes consume exactly the wire protocol the
 //! parse service already speaks ([`crate::route`]): the pack roster
-//! (`GET /packs`) fills the picker, and `POST /parse {pack, source}`
-//! fills the source, tokens, tree, and status panes — the §9.3 pane
-//! set's first slice: *source, tokens, CST (with trivia/error nodes)*
-//! plus the recovery status (`ok` flips when the tree carries ERROR
-//! nodes, which the tree pane marks).
+//! (`GET /packs`) fills the picker, `POST /parse {pack, source}` fills
+//! the source, tokens, tree, and status panes — the §9.3 pane set's
+//! first slice: *source, tokens, CST (with trivia/error nodes)* plus
+//! the recovery status (`ok` flips when the tree carries ERROR nodes,
+//! which the tree pane marks) — and `POST /query {pack, source, query}`
+//! fills the query-matcher pane (§9.3's *"query matcher"*; the pane
+//! compiles the query against the pack's own kind space and lists the
+//! matches with their named captures and source slices).
 //!
-//! The page deliberately introduces no new backend surface: a pane the
-//! wire cannot fill (parse-state trace overlay, lexer mode stack,
-//! query matcher, bench button) is not stubbed — it appears when the
+//! A pane the wire still cannot fill (parse-state trace overlay, lexer
+//! mode stack, bench button) is not stubbed — it appears when the
 //! service grows the endpoint that feeds it.
 //!
 //! ```no_run
@@ -29,7 +31,7 @@
 //! ```
 
 /// The playground page (`GET /`): responsive, self-contained, wired to
-/// `/packs` and `/parse`.
+/// `/packs`, `/parse`, and `/query`.
 pub const PAGE: &str = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -114,6 +116,16 @@ pub const PAGE: &str = r#"<!DOCTYPE html>
     white-space: pre-wrap;
     word-break: break-word;
   }
+  input[type='text'] {
+    font: inherit;
+    border: 1px solid var(--line);
+    border-radius: 0.4rem;
+    background: #fff;
+    padding: 0.35rem 0.5rem;
+    flex: 1 1 12rem;
+    font-family: ui-monospace, monospace;
+  }
+  .cap { color: var(--accent); }
   ul.tree { margin: 0; padding-left: 1.1rem; }
   ul.tree ul { padding-left: 1.1rem; margin: 0; }
   .err { color: var(--error); font-weight: 600; }
@@ -157,6 +169,17 @@ pub const PAGE: &str = r#"<!DOCTYPE html>
   </section>
 </div>
 
+<section class='pane' id='query-pane'>
+  <h2>query matcher</h2>
+  <div class='controls'>
+    <label for='query-text'>query</label>
+    <input id='query-text' type='text' spellcheck='false'
+      placeholder='(pair @p) &mdash; kinds are the pack&apos;s own'>
+    <button id='match' type='button'>match</button>
+  </div>
+  <pre id='matches-pane'>parse a document, then match</pre>
+</section>
+
 <script>
 'use strict';
 var packSelect = document.getElementById('pack');
@@ -164,6 +187,8 @@ var source = document.getElementById('source-pane');
 var statusEl = document.getElementById('status');
 var tokensEl = document.getElementById('tokens-pane');
 var treeEl = document.getElementById('tree-pane');
+var queryInput = document.getElementById('query-text');
+var matchesEl = document.getElementById('matches-pane');
 
 function esc(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -238,7 +263,44 @@ function parse() {
   });
 }
 
+function runQuery() {
+  var text = source.value;
+  matchesEl.textContent = 'matching...';
+  fetch('/query', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      pack: packSelect.value,
+      source: text,
+      query: queryInput.value
+    })
+  }).then(function (r) { return r.json(); }).then(function (data) {
+    if (data.error) {
+      matchesEl.innerHTML = '<span class=\'bad\'>refused:</span> ' + esc(data.error);
+      return;
+    }
+    if (!data.matches.length) {
+      matchesEl.textContent = 'no matches (parse ' +
+        (data.ok ? 'clean' : 'with recovery') + ')';
+      return;
+    }
+    matchesEl.innerHTML = data.matches.length + ' match(es):<br>' +
+      data.matches.map(function (m) {
+        var line = 'pattern ' + m.pattern + ' [' + m.start + ',' + m.end +
+          ') ' + esc(text.slice(m.start, m.end));
+        var caps = m.captures.map(function (c) {
+          return '<span class=\'cap\'>' + esc(c.name) + '</span> [' + c.start +
+            ',' + c.end + ') ' + esc(text.slice(c.start, c.end));
+        }).join('<br>');
+        return caps ? line + '<br>' + caps : line;
+      }).join('<br>');
+  }).catch(function (err) {
+    matchesEl.textContent = 'request failed: ' + err;
+  });
+}
+
 document.getElementById('parse').addEventListener('click', parse);
+document.getElementById('match').addEventListener('click', runQuery);
 fillPacks();
 </script>
 </body>
