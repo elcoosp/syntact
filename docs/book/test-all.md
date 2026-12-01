@@ -99,3 +99,15 @@ deterministic run, 1 when a backend disagrees (one implementation is
 wrong about the language), 2 for usage and read errors. `--json` renders
 the report as byte-stable JSON (ADR-013), documents in input order, so
 tooling can diff two oracle runs.
+
+When the grammar input is a §5.2 package directory and no FILE
+arguments are given, the package's declared `corpus/` directory is the
+run's documents (*"corpus/ — conformance cases (+ expectations)"*):
+each file parses through the harness's corpus format (issue 017 —
+`=== name`, `tolerated N`, `---`, verbatim body), the cases ride in
+file-name order with their budgets, and a case whose descent error
+count exceeds its `tolerated N` line is a negative verdict of its own
+(the report's `budget_exceeded` row — the "+ expectations" half of the
+§5.2 corpus line, enforced). A corpus file that does not parse refuses
+by file name; a package without `corpus/` and no FILE arguments stays
+the *"no corpus documents given"* usage refusal.
