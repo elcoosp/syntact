@@ -31,6 +31,22 @@ pub mod kinds {
     pub const FALSE: u16 = 6;
     /// `null`
     pub const NULL: u16 = 7;
+
+    /// The grammar's node-kind names in query spelling (lowercase
+    /// kebab), in id order — the canonical name↔id table the
+    /// registry's kind-name facet serves (§7.8's kind validation,
+    /// §9.3's query matcher; the `kinds` module's node space, the
+    /// established resolver name space — ids strictly ascending).
+    pub const KIND_NAMES: &[(&str, u16)] = &[
+        ("object", OBJECT),
+        ("array", ARRAY),
+        ("pair", PAIR),
+        ("string", STRING),
+        ("number", NUMBER),
+        ("true", TRUE),
+        ("false", FALSE),
+        ("null", NULL),
+    ];
 }
 
 /// Parse JSON with the reference parser, returning the green tree
