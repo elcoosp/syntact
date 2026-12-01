@@ -258,6 +258,10 @@ name = "package_load"
 harness = false
 
 [[bench]]
+name = "package_corpus"
+harness = false
+
+[[bench]]
 name = "package_queries"
 harness = false
 
