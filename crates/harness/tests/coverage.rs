@@ -56,6 +56,25 @@ fn budget_overrun_breaks_all_green() {
 }
 
 #[test]
+fn a_header_without_a_body_refuses() {
+    // The format's documented contract (`corpus.rs`): *"a header
+    // missing `---`"* is a [`CorpusError`] — a bare header at EOF (or
+    // before the next header) is a truncated case, not an empty one,
+    // so the refusal names the header instead of silently parsing a
+    // case with no source.
+    let error = Corpus::parse("=== header only\n").expect_err("refuses");
+    assert!(
+        error.0.contains("header only"),
+        "the refusal names the header: {error}"
+    );
+    let error = Corpus::parse("=== one\n---\n[]\n=== two\n").expect_err("refuses");
+    assert!(
+        error.0.contains("two"),
+        "the refusal names the header: {error}"
+    );
+}
+
+#[test]
 fn empty_corpus_scores_full_marks_without_cases() {
     let corpus = Corpus::parse("# nothing\n").expect("parses");
     let coverage = run_json(&corpus);
