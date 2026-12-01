@@ -6,6 +6,74 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The §5.2 package layout — the multi-file `.gir` package directory loads
+
+- **gir-syntax + cli + bench + readme**: the roadmap §5.2 *"Package layout (v2)"* block —
+  grep-verified missing (`read_dir`/`is_dir` appeared nowhere under `crates/`; the loader
+  walked one `KdlDocument` per load, and `manifest.kdl` existed only as the PGO pipeline's
+  unrelated emitted artifact). The seam: `gir_syntax::load_package(dir)` reads the §5.2
+  file set in the roadmap's listing order — `manifest.kdl` + `grammar.kdl` required, the
+  optional `tokens.kdl`/`scanner.kdl`/`recovery.kdl`/`incremental.kdl`/`indexing.kdl`
+  merged as their top-level nodes — into one merged surface document loaded by the exact
+  single-document walk, so a package and its equivalent single file lower to the same IR
+  by construction (the parity oracle the package suite pins). The package layer adds what
+  one file cannot carry: the manifest's identity enforced against the `language` node
+  (`name` must agree; an absent language version adopts the manifest's), the manifest's
+  `dialects` extending the language node's declared set manifest-first (§5.4 row 6's
+  mapping), `opt-level` validated against §7.10's tier names with §9.1's *"O1 default"*,
+  `capabilities` recorded free-form, per-file section discipline (a known section in a
+  file §5.2 does not assign it to is a `MisplacedSection` warning — the forward-compat
+  posture of §5.1 principle 5), and one provenance row per loaded file
+  (`PackageDoc.layout`). Files outside §5.2's anatomy are not package surface: the loader
+  reads exactly the seven roadmap files. The CLI's grammar commands share one input seam
+  (`load_grammar_input`): a directory is a package, a file the single document — `check`,
+  `build`, `conflicts`, and `test-all` (the oracle re-parses the package's canonical
+  merged document) all take the directory; the manifest identity line prints, the exit
+  codes keep their classes (missing `manifest.kdl` is IO-shaped exit 2, content refusals
+  stay exit 1), and the emitted crate path (`build -o`) works unchanged over the package
+  grammar.
+  Gates: `crates/gir-syntax/tests/package.rs` (the parity oracle, the identity/manifest
+  refusals, the dialect union, the tier validation, the misplacement warning, the
+  forward-compat sections, the minimal package, the not-a-directory refusal),
+  `crates/cli/tests/package.rs` (the four commands over a package directory, the
+  missing-manifest usage refusal, the identity-mismatch verdict, the emitted crate), the
+  existing `cli.rs`/`surface.rs`/`section_warnings.rs` suites unchanged; criterion suite
+  `crates/bench/benches/package_load.rs` (`cargo bench -p bench --bench package_load`:
+  `package/load` beside the equivalent `document/load`); consumer example
+  `crates/cli/examples/package_load.rs` (`cargo run -p cli --example package_load`).
+  API snapshot regenerated consciously (the 1.x backward-compatible additions:
+  `package::{FileRole, OptLevel, Manifest, LayoutFile, PackageWarning, PackageDoc,
+  PackageQuery, PackageError, load_package, load_package_grammar, PackageKinds}` + the
+  `GirDoc`-shaped field rows).
+
+### §7.8's build-time query validation — the package's `queries/*.scm-q` refuses at build time
+
+- **gir-syntax + cli + bench**: the roadmap §7.8 build-time bullet — *"every pattern in
+  `queries/*.scm-q` is validated against the grammar (unknown node kinds/fields are build
+  errors — DX win over tree-sitter where query typos surface at runtime)"* — had no
+  package-side half (no `.scm-q` file was read anywhere; the query compiler validated
+  only against a host-supplied resolver, the playground's POST /query). The seam data
+  lives where the grammar lives: `PackageDoc.queries` (the `queries/*.scm-q` discovery,
+  sorted by file name for determinism) and `PackageDoc.kind_resolver()` — the package's
+  node-kind name space in query spelling, following the shipped packs' `KIND_NAMES`
+  convention exactly (tree-visible rules first in surface order, then tree-visible
+  tokens, ids strictly ascending; non-node rules and tokens stay unresolvable — the
+  documented subset matches nodes, the `_` wildcard covers token children). The CLI's
+  grammar-input seam compiles every pattern at load time through the query compiler's
+  existing `compile(text, resolver)` contract — a typo'd kind is a negative verdict
+  naming the file and the byte (`queries/typo.scm-q: unknown kind \`objct\` at byte 1`),
+  so the §7.8 error surfaces at `check`/`build` time, before any parser runs. Fields are
+  not part of the documented query subset v0 (no field syntax exists to validate); the
+  parenthetical's kinds half is the complete validation surface the language can express.
+  Gates: `crates/gir-syntax/tests/package_queries.rs` (the `KIND_NAMES`-convention name
+  space, the sorted discovery, the compile-through, the span-carrying typo refusal),
+  `crates/cli/tests/package.rs::package_queries_validate_at_build_time` (the good pattern
+  rides check/build; the typo refuses both at exit 1); criterion suite
+  `crates/bench/benches/package_queries.rs` (`cargo bench -p bench --bench
+  package_queries`: `package/kind_names`, `package/query_compile`); consumer example
+  `crates/cli/examples/package_queries.rs` (`cargo run -p cli --example
+  package_queries`).
+
 ### The playground's parse-state trace overlay — §9.3's pane list closes its last named gap
 
 - **lr-shadow + harness + pack-registry + playground-server + readme**: the pane list's
