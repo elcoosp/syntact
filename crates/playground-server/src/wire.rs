@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use query::Match;
 use runtime_core::tree::{GreenChild, GreenNode};
 
 /// Quote a string as a JSON string literal with minimal escaping.
@@ -69,6 +70,73 @@ pub fn render_parse(pack: &str, tree: Result<Arc<GreenNode>, String>) -> String 
             out.push('}');
         }
     }
+    out
+}
+
+/// Render a `/query` response: pack, the underlying parse's recovery
+/// verdict, and the matches. Fixed field order; `ok` is false when the
+/// underlying pack parse carried error events (recovery kept it
+/// lossless — matching still runs, the verdict reports the tree).
+/// Match spans and capture spans are byte offsets into the source;
+/// capture names resolve through the compiled query's slot table.
+#[must_use]
+pub fn render_query(
+    pack: &str,
+    recovered: bool,
+    matches: &[Match],
+    capture_names: &[String],
+) -> String {
+    let mut out = String::new();
+    let _ = std::fmt::Write::write_fmt(
+        &mut out,
+        format_args!(
+            "{{\n  \"pack\": {},\n  \"ok\": {},\n",
+            json_str(pack),
+            !recovered
+        ),
+    );
+    if matches.is_empty() {
+        out.push_str("  \"matches\": []\n}");
+        return out;
+    }
+    out.push_str("  \"matches\": [\n");
+    for (index, matched) in matches.iter().enumerate() {
+        let comma = if index + 1 < matches.len() { "," } else { "" };
+        let _ = std::fmt::Write::write_fmt(
+            &mut out,
+            format_args!(
+                "    {{\"pattern\": {}, \"start\": {}, \"end\": {}, \"captures\": [",
+                matched.pattern, matched.span.start, matched.span.end,
+            ),
+        );
+        if matched.captures.is_empty() {
+            out.push(']');
+        } else {
+            out.push('\n');
+            for (capture_index, capture) in matched.captures.iter().enumerate() {
+                let capture_comma = if capture_index + 1 < matched.captures.len() {
+                    ","
+                } else {
+                    ""
+                };
+                let name = capture_names
+                    .get(usize::from(capture.slot))
+                    .map_or("?", String::as_str);
+                let _ = std::fmt::Write::write_fmt(
+                    &mut out,
+                    format_args!(
+                        "      {{\"name\": {}, \"start\": {}, \"end\": {}}}{capture_comma}\n",
+                        json_str(name),
+                        capture.span.start,
+                        capture.span.end,
+                    ),
+                );
+            }
+            out.push_str("    ]");
+        }
+        let _ = std::fmt::Write::write_fmt(&mut out, format_args!("}}{comma}\n"));
+    }
+    out.push_str("  ]\n}");
     out
 }
 
@@ -142,6 +210,28 @@ impl std::error::Error for ExtractError {}
 /// # Errors
 /// When the body is not a JSON object with string values for both keys.
 pub fn extract_pack_source(body: &str) -> Result<(String, String), ExtractError> {
+    let [pack, source] = scan_string_fields(body, &["pack", "source"])?;
+    Ok((pack, source))
+}
+
+/// Extract `(pack, source, query)` from a `/query` request body — the
+/// same scanner, one field more (`query` is the query *text*, not a
+/// file path).
+///
+/// # Errors
+/// When the body is not a JSON object with string values for all three
+/// keys.
+pub fn extract_pack_source_query(body: &str) -> Result<(String, String, String), ExtractError> {
+    let [pack, source, query] = scan_string_fields(body, &["pack", "source", "query"])?;
+    Ok((pack, source, query))
+}
+
+/// The shared JSON-object scanner: reads string values for `keys` (any
+/// key order, unknown keys skipped, duplicate keys keep the first).
+fn scan_string_fields<const N: usize>(
+    body: &str,
+    keys: &[&str; N],
+) -> Result<[String; N], ExtractError> {
     let bytes = body.as_bytes();
     let mut i = 0usize;
     skip_ws(bytes, &mut i);
@@ -149,8 +239,7 @@ pub fn extract_pack_source(body: &str) -> Result<(String, String), ExtractError>
         return Err(ExtractError);
     }
     i += 1;
-    let mut pack = None;
-    let mut source = None;
+    let mut found: [Option<String>; N] = std::array::from_fn(|_| None);
     loop {
         skip_ws(bytes, &mut i);
         match bytes.get(i) {
@@ -169,13 +258,21 @@ pub fn extract_pack_source(body: &str) -> Result<(String, String), ExtractError>
         }
         i += 1;
         skip_ws(bytes, &mut i);
-        match key.as_str() {
-            "pack" if pack.is_none() => pack = Some(scan_string(body, &mut i)?),
-            "source" if source.is_none() => source = Some(scan_string(body, &mut i)?),
-            _ => skip_value(body, &mut i)?,
+        if let Some(slot) = keys
+            .iter()
+            .position(|candidate| *candidate == key)
+            .filter(|position| found[*position].is_none())
+        {
+            found[slot] = Some(scan_string(body, &mut i)?);
+        } else {
+            skip_value(body, &mut i)?;
         }
     }
-    Ok((pack.ok_or(ExtractError)?, source.ok_or(ExtractError)?))
+    let mut out: [String; N] = std::array::from_fn(|_| String::new());
+    for (index, slot) in found.into_iter().enumerate() {
+        out[index] = slot.ok_or(ExtractError)?;
+    }
+    Ok(out)
 }
 
 fn skip_ws(bytes: &[u8], i: &mut usize) {
