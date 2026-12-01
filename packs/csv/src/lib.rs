@@ -5,6 +5,12 @@
 //! fields with `""` escapes (which may span lines and contain commas),
 //! empty fields, and newline-terminated rows.
 //!
+//! The pack also ships the repo's first lex-mode facet
+//! ([`modes`]): a `lexgen::ModeLexer` over the declared csv/quoted
+//! modes, the §9.3 "lexer mode stack" pane's data — a view gated to
+//! agree with the reference's `QUOTED` token ranges, never a second
+//! parser.
+//!
 //! Kind numbering (mirroring the other packs):
 //! - node kinds: [`kinds`], tokens: [`token_kinds`] (dense continuation),
 //! - offending regions: [`runtime_core::ERROR_KIND`] nodes and tokens,
@@ -17,6 +23,7 @@
 //! terminators), never trivia. Tokens + trivia partition `[0, len)` so
 //! `render(parse(x)) == x` byte-for-byte.
 
+pub mod modes;
 pub mod reference;
 
 /// Node kinds for the CSV grammar (dense).
