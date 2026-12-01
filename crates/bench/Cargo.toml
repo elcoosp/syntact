@@ -237,5 +237,13 @@ harness = false
 name = "playground_query"
 harness = false
 
+[[bench]]
+name = "playground_bench"
+harness = false
+
+[[bench]]
+name = "playground_permalink"
+harness = false
+
 [lints]
 workspace = true
