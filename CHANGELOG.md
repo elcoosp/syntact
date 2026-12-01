@@ -6,6 +6,75 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The playground's parse-state trace overlay — §9.3's pane list closes its last named gap
+
+- **lr-shadow + harness + pack-registry + playground-server + readme**: the pane list's
+  *"parse-state trace overlay"* — the last entry of the pair the bench-pane changelog
+  entry named still-open ("the parse-state trace overlay and the lexer mode stack — each
+  waits on the per-pack automaton / lex-mode data the registry does not carry") — closes
+  end to end, and the pane list is now filled: [`driver::parse_timeline`] +
+  [`StateTimeline`] (the §7.4 table machine's positional recorder — one `(state, feed
+  cursor)` row per decision, deterministic and per-run, the rejection's own decision
+  included; `parse`/`parse_traced` keep their allocation-free paths — the timeline rides
+  an optional recorder, never a second machine loop); the harness trace fixture
+  (`harness::trace` — the calibration fixture's JSON shape plus a whitespace trivia
+  token, so pretty-printed documents trace too) compiling its `lexgen` scanner and its
+  LR(1) shadow automaton once behind `OnceLock`s, driving the machine, and mapping the
+  decision rows back to the consulted byte ranges with the §7.4 expected-set extraction
+  on rejection (stranger bytes feed as the oracle's stranger terminal and reject with
+  the expected set — total, never a hang); the registry's opt-in automaton facet
+  (`PackEntry.automaton` + `with_automaton`, structural tuple rows, the json entry
+  wired through `harness::trace` — the fixture automaton's new home beside its
+  calibration sibling); `POST /trace {pack, source}` over the shared guards, a pack
+  without a registered automaton refusing by name (nine of ten today — never a silently
+  empty trace); and the page's parse-states pane + trace button. The §9.3 pane list is
+  filled: source, tokens, CST, recovery status, trace overlay, mode stack, recovery
+  visualization (the status pane's ERROR verdict, the slice notes' scoping), query
+  matcher, bench button — every pane has its feeder.
+  Gates: `crates/lr-shadow` driver tests (the timeline suites: order, determinism,
+  per-run isolation, the stopping decision), `crates/harness/tests/trace.rs` (the
+  fixture contract: compact + pretty sources, rejection offset/expected, stranger
+  bytes, empty feed), `crates/pack-registry/src/tests.rs`, `crates/playground-server/
+  tests/trace.rs` (the wire contract), the ui suite's trace-pane markers; criterion
+  suite `crates/bench/benches/playground_trace.rs` (`cargo bench -p bench --bench
+  playground_trace`); consumer example `crates/cli/examples/parse_state_trace.rs`
+  (`cargo run -p cli --example parse_state_trace`). API snapshot regenerated
+  consciously (`StateTimeline`, `parse_timeline`, `TOKEN_NAMES`, `trace`,
+  `TraceRow`/`TraceRejection`/`ParseStateTraceFn`/`AutomatonFacet`,
+  `PackEntry.automaton`, `with_automaton`, `render_trace`).
+
+### The playground's lexer-mode-stack pane — §9.3's pane list closes its mode half
+
+- **lexgen + packs-csv + pack-registry + playground-server + readme**: the pane list's
+  *"lexer mode stack"* — the mode-stack half of the pair the bench-pane entry named
+  still-open ("the parse-state trace overlay and the lexer mode stack — each waits on the
+  per-pack automaton / lex-mode data the registry does not carry … no pack runs the lexgen
+  mode lexer yet") — closes end to end, and the repo's first pack runs the lexgen mode
+  lexer (issue 022): [`ModeLexer::scan_traced`] (one engine, two outputs — `scan`'s
+  lexemes exactly, plus the maximal `(mode, depth)` stack-state runs that partition
+  `[0, len)`; a stack-moving token belongs to the state it left, so spans never split a
+  lexeme); the CSV pack's declared `csv`/`quoted` mode table (`packs_csv::modes` — `"`
+  pushes, `""` stays, the closing `"` pops, RFC 4180 line-spanning quotes included) with
+  [`mode_spans`] as the facet fn, gated differentially against the reference parse: the
+  pushed runs equal the `QUOTED` ranges' `[start+1, end)` mirrors byte for byte across
+  the corpus (one contract, two engines — the facet is a view, the reference parse stays
+  the conformance surface); the registry's opt-in lex-mode facet (`PackEntry.lex_modes`
+  + `with_lex_modes`, the `kind_names` posture — structural tuple rows, so a pack never
+  depends on the registry); `POST /lex {pack, source}` over the shared guards, a pack
+  without a mode model refusing by name (never an empty stack rendered as data); and the
+  page's lexer-modes pane + modes button. Still open from the pane list: the parse-state
+  trace overlay — it waits on the shadow-automaton trace, next.
+  Gates: `crates/lexgen/tests/modes.rs` (the timeline suites: partitions, nesting,
+  scan-trace agreement), `packs/csv/src/tests.rs` (the differential gate against the
+  reference `QUOTED` ranges), `crates/pack-registry/src/tests.rs` (the facet contract),
+  `crates/playground-server/tests/lex.rs` (the wire contract), the ui suite's mode-pane
+  markers; criterion suite `crates/bench/benches/playground_lex.rs` (`cargo bench -p
+  bench --bench playground_lex`: the quoted-CSV round trip, the no-facet refusal, the
+  wire serialization); consumer example `crates/cli/examples/lex_modes.rs` (`cargo run
+  -p cli --example lex_modes`). API snapshot regenerated consciously (`ModeSpan`,
+  `ModeTrace`, `scan_traced`, `LexModeSpanRow`/`LexModeSpansFn`/`LexModeFacet`,
+  `PackEntry.lex_modes`, `with_lex_modes`, `render_lex`).
+
 ### The playground's shareable permalinks — §9.3's "shareable permalinks", with the state in the path
 
 - **playground-server** + **readme**: the pane work's named gap closes — §9.3 says the web UI is
