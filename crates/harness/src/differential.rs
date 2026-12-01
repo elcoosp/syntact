@@ -250,6 +250,7 @@ pub fn json_desc() -> Desc {
                 fragile: false,
                 margin: None,
                 mode_hook: None,
+                reuse: false,
             },
             RuleDesc {
                 node_kind: 1, // array
@@ -269,6 +270,7 @@ pub fn json_desc() -> Desc {
                 fragile: false,
                 margin: None,
                 mode_hook: None,
+                reuse: false,
             },
             RuleDesc {
                 node_kind: 2, // pair
@@ -278,6 +280,7 @@ pub fn json_desc() -> Desc {
                 fragile: false,
                 margin: None,
                 mode_hook: None,
+                reuse: false,
             },
         ],
         exprs: vec![PrattDesc {
