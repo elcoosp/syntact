@@ -49,7 +49,8 @@ fn the_page_carries_the_plan_panes() {
     let resp = route(&registry(), 1024, &get("/"));
     let page = &resp.body;
     // §9.3's pane set: source, tokens, CST with ERROR marks, the
-    // recovery status, and the query matcher — each a distinct pane.
+    // recovery status, the query matcher, and the bench report — each
+    // a distinct pane.
     for marker in [
         "pack-picker",
         "source-pane",
@@ -58,6 +59,8 @@ fn the_page_carries_the_plan_panes() {
         "status-pane",
         "query-pane",
         "matches-pane",
+        "bench-pane",
+        "bench-report",
     ] {
         assert!(page.contains(marker), "pane `{marker}` missing: {page}");
     }
@@ -69,10 +72,17 @@ fn the_page_consumes_the_wire_protocol() {
     let page = &resp.body;
     // The page drives the endpoints the service serves — the parse
     // service plus the §9.3 query-matcher endpoint that feeds the
-    // query pane.
+    // query pane and the §9.3 bench-button endpoint that feeds the
+    // bench pane.
     assert!(page.contains("'/packs'"), "pack roster fetch: {page}");
     assert!(page.contains("'/parse'"), "parse fetch: {page}");
     assert!(page.contains("'/query'"), "query fetch: {page}");
+    assert!(page.contains("'/bench'"), "bench fetch: {page}");
+    // The §9.3 permalink pair: the share button mints through
+    // POST /permalink, an opened link bootstraps from
+    // GET /permalink/<segment> at /p/<segment>.
+    assert!(page.contains("'/permalink'"), "permalink fetch: {page}");
+    assert!(page.contains("'/p/'"), "permalink bootstrap: {page}");
     // ERROR nodes come back as `"error": true` in the tree JSON; the
     // tree pane marks them (§9.3's "with trivia/error nodes" — the
     // wire has no trivia, so the ERROR mark is the honest half).
