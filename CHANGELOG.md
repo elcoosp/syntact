@@ -6,6 +6,39 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The §5.2 package `corpus/` — the package declares its conformance corpus
+
+- **gir-syntax + cli + bench + readme + book**: the roadmap §5.2 anatomy's *"corpus/ —
+  conformance cases (+ expectations)"* — grep-verified missing (`corpus` appeared nowhere
+  under `crates/gir-syntax/`; `cmd_testall` refused with *"no corpus documents given"*
+  whenever FILE arguments were empty, and the harness's issue-017 corpus format had no
+  package-side surface). The seam mirrors the queries half: `PackageDoc.corpus` discovers
+  the package's `corpus/` directory — every regular file, sorted by file name for
+  determinism, the text riding verbatim (the format is the consumer's, the loader is
+  discovery only). The CLI consumes it at the two corpus-shaped commands: `test-all`
+  over a §5.2 package with no FILE arguments runs the declared cases through the §7.4
+  oracle, each case's `tolerated N` line riding along as its budget — the report's new
+  `budget_exceeded` verdict (a case whose descent error count exceeds its budget is a
+  negative verdict independent of backend agreement; the exit rule is
+  disagreements == 0 ∧ budgets met ∧ deterministic) — and `conflicts`' §6.2 ambiguity
+  heatmap profiles the same cases when no documents are given. Explicit FILE arguments
+  win over the declared corpus; a corpus file that does not parse refuses by file name
+  (content-shaped, exit 1); a package without `corpus/` and no documents stays the
+  usage refusal; the package identity line reports the corpus count.
+  Gates: `crates/gir-syntax/tests/package_corpus.rs` (the sorted discovery, the verbatim
+  text, the missing-directory empty list, the nested-dir skip, the layering parity —
+  layout/queries/IR unchanged by the corpus's presence), `crates/cli/tests/package.rs`
+  (test-all over the declared corpus, the budget refusal and the within-budget pass,
+  the off-format refusal by file name, the no-corpus usage error, the conflicts heatmap
+  over the corpus, explicit documents winning), the existing `testall.rs` suite and
+  benches unchanged; criterion suite `crates/bench/benches/package_corpus.rs`
+  (`cargo bench -p bench --bench package_corpus`: `package/corpus_load` beside
+  `package/load` and the `package/corpus_parse` format parse); consumer example
+  `crates/cli/examples/package_corpus.rs` (`cargo run -p cli --example package_corpus`).
+  API snapshot regenerated consciously (the 1.x backward-compatible additions:
+  `package::PackageCorpus` + the `PackageDoc.corpus` field + the test-all
+  `tolerated`/`budget_exceeded` rows).
+
 ### The §5.2 package layout — the multi-file `.gir` package directory loads
 
 - **gir-syntax + cli + bench + readme**: the roadmap §5.2 *"Package layout (v2)"* block —
