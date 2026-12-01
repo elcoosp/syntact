@@ -140,6 +140,59 @@ pub mod kinds {
     pub const MEMBER: u16 = 43;
     /// A `use` spec tree (nested braces allowed).
     pub const USE_TREE: u16 = 44;
+
+    /// The grammar's node-kind names in query spelling (lowercase
+    /// kebab), in id order — the canonical name↔id table the
+    /// registry's kind-name facet serves (§7.8's kind validation,
+    /// §9.3's query matcher; the `kinds` module's node space, the
+    /// established resolver name space — ids strictly ascending).
+    pub const KIND_NAMES: &[(&str, u16)] = &[
+        ("fn", FN),
+        ("struct", STRUCT),
+        ("enum", ENUM),
+        ("impl", IMPL),
+        ("trait", TRAIT),
+        ("mod", MOD),
+        ("use", USE),
+        ("const", CONST),
+        ("type-alias", TYPE_ALIAS),
+        ("macro", MACRO),
+        ("token-tree", TOKEN_TREE),
+        ("attr", ATTR),
+        ("block", BLOCK),
+        ("generic-params", GENERIC_PARAMS),
+        ("where", WHERE),
+        ("params", PARAMS),
+        ("let", LET),
+        ("expr-stmt", EXPR_STMT),
+        ("if", IF),
+        ("else", ELSE),
+        ("while", WHILE),
+        ("for", FOR),
+        ("loop", LOOP),
+        ("match", MATCH),
+        ("arm", ARM),
+        ("return", RETURN),
+        ("break", BREAK),
+        ("continue", CONTINUE),
+        ("closure", CLOSURE),
+        ("range", RANGE),
+        ("tuple", TUPLE),
+        ("array", ARRAY),
+        ("index", INDEX),
+        ("call", CALL),
+        ("method", METHOD),
+        ("field", FIELD),
+        ("assign", ASSIGN),
+        ("binop", BINOP),
+        ("unary", UNARY),
+        ("try", TRY),
+        ("struct-lit", STRUCT_LIT),
+        ("pair", PAIR),
+        ("body", BODY),
+        ("member", MEMBER),
+        ("use-tree", USE_TREE),
+    ];
 }
 
 /// Token kinds — dense continuation of [`kinds`].
