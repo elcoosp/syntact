@@ -34,6 +34,7 @@ fn pair_desc() -> Desc {
             fragile: false,
             margin: None,
             mode_hook: None,
+            reuse: false,
         }],
         exprs: vec![],
         start: Pat::Rep(Box::new(Pat::Alt(vec![Pat::Rule(0), Pat::Recover]))),
