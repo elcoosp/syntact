@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 kdl.workspace = true
 miette.workspace = true
+query.workspace = true
 gir-ir.workspace = true
 
 [lints]
