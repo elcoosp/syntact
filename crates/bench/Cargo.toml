@@ -233,5 +233,9 @@ harness = false
 name = "playground_ui"
 harness = false
 
+[[bench]]
+name = "playground_query"
+harness = false
+
 [lints]
 workspace = true
