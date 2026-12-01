@@ -245,5 +245,13 @@ harness = false
 name = "playground_permalink"
 harness = false
 
+[[bench]]
+name = "playground_lex"
+harness = false
+
+[[bench]]
+name = "playground_trace"
+harness = false
+
 [lints]
 workspace = true
