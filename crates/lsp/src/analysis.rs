@@ -351,7 +351,7 @@ pub fn annotation_doc(word: &str) -> Option<&'static str> {
             "`node=\"true\"` emits a named tree node for this rule/token (tree-visible structure)."
         }
         "reuse" => {
-            "`reuse=\"true\"` marks an incremental-reuse boundary: the node is parse-state-stamped for reparsing (issue 030)."
+            "`reuse=\"true\"` marks the rule a reuse boundary — §6.1 pass 9's selection: hosts key subtree-reuse bookkeeping on regions rooted here, and a region rooted outside the declared boundaries reparses fresh (roadmap §5.4 row 3; the emitted crate exports the kinds in `REUSE_RULE_KINDS`)."
         }
         "trivia" => {
             "`trivia=\"true\"` marks a whitespace/comment token — never a token event, rides trivia records (ADR-008)."
