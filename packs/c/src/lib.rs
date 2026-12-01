@@ -95,6 +95,42 @@ pub mod kinds {
     pub const CASE_LABEL: u16 = 80;
     /// `goto name;`.
     pub const GOTO: u16 = 81;
+
+    /// The grammar's node-kind names in query spelling (lowercase
+    /// kebab), in id order — the canonical name↔id table the
+    /// registry's kind-name facet serves (§7.8's kind validation,
+    /// §9.3's query matcher; the `kinds` module's node space, the
+    /// established resolver name space — ids strictly ascending).
+    pub const KIND_NAMES: &[(&str, u16)] = &[
+        ("declaration", DECLARATION),
+        ("function", FUNCTION),
+        ("params", PARAMS),
+        ("record", RECORD),
+        ("member", MEMBER),
+        ("block", BLOCK),
+        ("if", IF),
+        ("else", ELSE),
+        ("while", WHILE),
+        ("for", FOR),
+        ("return", RETURN),
+        ("jump", JUMP),
+        ("typedef", TYPEDEF),
+        ("preproc", PREPROC),
+        ("expr-stmt", EXPR_STMT),
+        ("assign", ASSIGN),
+        ("binop", BINOP),
+        ("unary", UNARY),
+        ("conditional", CONDITIONAL),
+        ("call", CALL),
+        ("index", INDEX),
+        ("member-access", MEMBER_ACCESS),
+        ("cast", CAST),
+        ("type-expr", TYPE_EXPR),
+        ("declarator", DECLARATOR),
+        ("switch", SWITCH),
+        ("case-label", CASE_LABEL),
+        ("goto", GOTO),
+    ];
 }
 
 /// Token kinds — dense continuation of [`kinds`].
