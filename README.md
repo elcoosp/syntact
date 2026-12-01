@@ -115,7 +115,10 @@ fn main() {
 - **Incremental reparsing.** The reuse engine relexes only the damaged margin window on single-token edits
   and guarantees a result indistinguishable from a fresh lex of the new source. The §7.7 state gate consumes
   the ADR-005 parse-state stamps: every survivor's recorded shadow-automaton state must match a fresh walk,
-  so grammar-revision drift refuses reuse instead of trusting stale annotations.
+  so grammar-revision drift refuses reuse instead of trusting stale annotations. The §5.4 row 3 boundary
+  data ride the region seam: `reuse="true"` declares the boundaries hosts key subtree-reuse bookkeeping on
+  (a region rooted outside them reparses fresh — §6.1 pass 9's selection), `fragile="true"` regions never
+  reuse, and a `margin=25` region refuses reuse when an edit intrudes into its peeked window.
 - **Embedded-language injection.** The pack registry switches Markdown code-fence regions to the pack their
   info string names (§16.C.2's per-region grammar switch): each region parses with its own lossless parser in
   its own kind space, and unregistered languages stay host text. The context-hash half is wired too: a
