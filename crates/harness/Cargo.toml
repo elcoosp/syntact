@@ -15,6 +15,7 @@ descent.workspace = true
 gir-ir.workspace = true
 recovery.workspace = true
 lr-shadow.workspace = true
+lexgen.workspace = true
 
 [lints]
 workspace = true
