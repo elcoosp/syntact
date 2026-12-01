@@ -647,6 +647,12 @@ fn build_rule_table(
             // (the emitted crate exports the annotated kinds in
             // `FRAGILE_RULE_KINDS` for its hosts).
             fragile: rule.fragile,
+            // The declared reuse boundary (§5.4 row 3 / §5.3's
+            // incremental block "objects/arrays are worth reusing"):
+            // §6.1 pass 9's reuse-boundary selection consults the flag
+            // (the emitted crate exports the annotated kinds in
+            // `REUSE_RULE_KINDS` for its hosts).
+            reuse: rule.reuse,
             // The declared lookahead margin (§5.4 row 3 / §5.3's
             // incremental block): §7.7's recorded-lookahead predicate
             // consults the extent (the emitted crate exports the
