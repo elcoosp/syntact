@@ -14,17 +14,25 @@
 //! `POST /bench {pack, source}` fills the bench pane (§9.3's *"bench
 //! button"*; the pane reports the measured medians — parse ns/B and
 //! tree-build ns/node over the pasted source — with the losslessness
-//! gate marked), and the permalink pair (§9.3's *"shareable
+//! gate marked), `POST /lex {pack, source}` fills the lexer-mode-stack
+//! pane (§9.3's *"lexer mode stack"*; the pane renders the pack's
+//! mode-lexer timeline — every maximal byte run with its mode name and
+//! stack depth, the registry's lex-mode facet carrying the data),
+//! `POST /trace {pack, source}` fills the parse-state trace overlay
+//! (§9.3's *"parse-state trace overlay"*; the pane renders the pack's
+//! registered shadow automaton's positional decision trace — every
+//! byte range with the state that consulted it, the verdict, and the
+//! expected set named on rejection — the registry's automaton facet
+//! carrying the data), and the permalink pair (§9.3's *"shareable
 //! permalinks"*) shares the state: the share button mints
 //! `POST /permalink {pack, source}` and installs the returned path, a
 //! link opened at `GET /p/<segment>` bootstraps the page from
 //! `GET /permalink/<segment>` and re-parses — the codec lives in the
 //! service ([`crate::wire`]), never re-implemented in the browser.
 //!
-//! A pane the wire still cannot fill (parse-state trace overlay, lexer
-//! mode stack) is not stubbed — it appears when the service grows the
-//! per-pack data its wire needs (the trace overlay and mode stack wait
-//! on automaton and lex-mode facets the registry does not carry yet).
+//! The §9.3 pane list is filled: every pane has the endpoint (or the
+//! pane) that feeds it — the recovery half rides the status pane's
+//! ERROR verdict, the way the slice notes scoped it.
 //!
 //! ```no_run
 //! use playground_server::{Method, Registry, Request, route};
@@ -42,7 +50,7 @@
 
 /// The playground page (`GET /`, also served at `GET /p/<segment>` for
 /// opened permalinks): responsive, self-contained, wired to `/packs`,
-/// `/parse`, `/query`, `/bench`, and the permalink pair.
+/// `/parse`, `/query`, `/bench`, `/lex`, and the permalink pair.
 pub const PAGE: &str = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -160,6 +168,8 @@ pub const PAGE: &str = r#"<!DOCTYPE html>
   <select id='pack'></select>
   <button id='parse' type='button'>parse</button>
   <button id='bench' type='button'>bench</button>
+  <button id='modes' type='button'>modes</button>
+  <button id='trace' type='button'>trace</button>
   <button id='share' type='button'>share</button>
 </div>
 
@@ -198,6 +208,16 @@ pub const PAGE: &str = r#"<!DOCTYPE html>
   <pre id='bench-report'>parse a document, then bench</pre>
 </section>
 
+<section class='pane' id='modes-pane'>
+  <h2>lexer modes</h2>
+  <pre id='mode-stack'>parse a document, then modes</pre>
+</section>
+
+<section class='pane' id='trace-pane'>
+  <h2>parse states</h2>
+  <pre id='state-trace'>parse a document, then trace</pre>
+</section>
+
 <script>
 'use strict';
 var packSelect = document.getElementById('pack');
@@ -208,6 +228,8 @@ var treeEl = document.getElementById('tree-pane');
 var queryInput = document.getElementById('query-text');
 var matchesEl = document.getElementById('matches-pane');
 var benchEl = document.getElementById('bench-report');
+var modesEl = document.getElementById('mode-stack');
+var traceEl = document.getElementById('state-trace');
 
 function esc(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -392,9 +414,73 @@ function runBench() {
   });
 }
 
+function runModes() {
+  var text = source.value;
+  modesEl.textContent = 'lexing modes...';
+  fetch('/lex', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pack: packSelect.value, source: text })
+  }).then(function (r) { return r.json(); }).then(function (data) {
+    if (data.error) {
+      modesEl.innerHTML = '<span class=\'bad\'>refused:</span> ' + esc(data.error);
+      return;
+    }
+    if (!data.spans.length) {
+      modesEl.textContent = 'empty source — no mode runs';
+      return;
+    }
+    modesEl.innerHTML = data.spans.length + ' mode run(s):<br>' +
+      data.spans.map(function (span) {
+        var name = data.modes[span.mode] || ('mode ' + span.mode);
+        var indent = '';
+        for (var d = 1; d < span.depth; d++) { indent += '  '; }
+        return indent + esc(name) + ' (depth ' + span.depth + ') [' +
+          span.start + ',' + span.end + ') ' + esc(text.slice(span.start, span.end));
+      }).join('<br>');
+  }).catch(function (err) {
+    modesEl.textContent = 'request failed: ' + err;
+  });
+}
+
+function runTrace() {
+  var text = source.value;
+  traceEl.textContent = 'tracing...';
+  fetch('/trace', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pack: packSelect.value, source: text })
+  }).then(function (r) { return r.json(); }).then(function (data) {
+    if (data.error) {
+      traceEl.innerHTML = '<span class=\'bad\'>refused:</span> ' + esc(data.error);
+      return;
+    }
+    var nameOf = function (token) {
+      return data.token_names[token] || ('token ' + token);
+    };
+    var rows = data.steps.map(function (step) {
+      var slice = step.start < step.end
+        ? ' ' + esc(text.slice(step.start, step.end))
+        : ' (end of input)';
+      return 'state ' + step.state + ' &mdash; ' + nameOf(step.token) +
+        ' [' + step.start + ',' + step.end + ')' + slice;
+    });
+    var verdict = data.accepted
+      ? '<span class=\'ok\'>accepted</span>'
+      : '<span class=\'bad\'>rejected</span> at ' + data.rejection.offset +
+        ', state ' + data.rejection.state + ' &mdash; expected: ' +
+        data.rejection.expected.map(esc).join(', ');
+    traceEl.innerHTML = verdict + '<br>' + rows.join('<br>');
+  }).catch(function (err) {
+    traceEl.textContent = 'request failed: ' + err;
+  });
+}
+
 document.getElementById('parse').addEventListener('click', parse);
 document.getElementById('match').addEventListener('click', runQuery);
 document.getElementById('bench').addEventListener('click', runBench);
+document.getElementById('modes').addEventListener('click', runModes);
+document.getElementById('trace').addEventListener('click', runTrace);
 document.getElementById('share').addEventListener('click', share);
 fillPacks().then(restorePermalink);
 </script>
