@@ -6,6 +6,67 @@ the [semver policy](docs/semver-policy.md).
 
 ## [Unreleased]
 
+### The playground query matcher — §9.3's pane-list "query matcher", over the endpoint that feeds it
+
+- **pack-registry** + **playground-server** + **query** + **bench** + **readme**: the roadmap's
+  pane list (§9.3) — *"Panes: source, tokens, CST (with trivia/error nodes), parse-state trace
+  overlay, lexer mode stack, recovery visualization (repairs shown as diffs), query matcher, bench
+  button"* — grew its second slice. The web UI's first slice deliberately left the query matcher
+  unstubbed ("a pane the wire cannot fill … appears when the service grows the endpoint that feeds
+  it"); of the four panes still pending, the query matcher is the only one whose feeder needs
+  nothing the tree does not already ship — the trace overlay and mode stack need per-pack automaton
+  and lex-mode data the registry does not carry, the bench button needs a benchmark endpoint — so
+  this is the slice that could close end to end. The seam is two-sided. **pack-registry**: the
+  one-canonical-registration convention applied to kind names — every pack's `kinds` module now
+  exports `KIND_NAMES` (the node-kind names in query spelling, lowercase kebab, id order) and
+  `PackEntry` carries it (`kind_names`), so a query compiles against *the pack's own kind space*
+  instead of each consumer's hand-rolled `JsonKinds` fixture (grep-verified: every existing
+  `KindResolver` impl duplicated its pack's names — the query fixtures, the benches, the fuzz
+  probe). **playground-server**: `POST /query {pack, source, query}` — the body extractor grows
+  the third field, the query compiles through the registry facet (unknown kinds refuse with the
+  span, §7.8's *"unknown node kinds … are build errors"* discipline), a foreign predicate
+  (`Custom`) refuses by name before any matching runs (`unsupported predicate: #x? — the service
+  implements the eq?/not-eq? built-ins` — the never-silently-skip convention; the pull cursor's
+  predicate closure can only drop matches, so a half-served filter would lie), the pack's event
+  stream packs into the §7.8 `Output` and one `QueryCursor` pass produces the match list, and
+  `render_query` serializes it deterministic-JSON (fixed field order, named captures via the
+  compiled query's new `capture_names` slot table — **query**: `CompiledQuery` now retains the
+  `@name`→slot mapping it previously discarded, so match reports carry names, not slots; tree-
+  sitter's capture shape). `GET /query` is a 405, unknown packs 404 with the roster message, bad
+  bodies 400/413 — the service's routing discipline. The page grows the pane: a query input, the
+  match list with per-capture source slices, and the named-refusal display; self-containment
+  holds (inline CSS and JS, no external assets, the grid collapses on a phone viewport).
+  Gates: `playground-server/tests/query.rs` (the named-capture round trip byte-for-byte
+  deterministic, captureless and child patterns, unknown kind/predicate/pack refusals with their
+  spans, the routing guards), `pack-registry/tests/kind_names.rs` (every registered pack exposes
+  its names — ascending ids, unique names, the anchor set across all ten packs), the ui suite's
+  pane markers; criterion suite `crates/bench/benches/playground_query.rs` (`cargo bench -p bench
+  --bench playground_query`: the pair probe beside the wildcard probe — every node matches — and
+  the wire serialization); consumer example `crates/cli/examples/playground_query.rs`
+  (`cargo run -p cli --example playground_query` — the endpoint driven through the pure router,
+  refusals included). API snapshot regenerated consciously (`PackEntry::kind_names`,
+  `CompiledQuery::capture_names`, `render_query`, `extract_pack_source_query`). Still open from
+  the pane list: the parse-state trace overlay, the lexer mode stack, and the bench button — each
+  waits on the registry facet its wire needs.
+
+### The grammar LSP's warning squiggles — §5.1's forward-compat findings reach the editor
+
+- **lsp**: the section-warnings change's named follow-up — *"(warning-squiggles are a
+  follow-up)"* — closed. The loader records `SurfaceWarning::UnknownSection { name, span }` on
+  the document (§5.1 principle 5's *"unknown sections are warnings"* half) and the CLI prints
+  each one on stderr, but the grammar LSP's document model loaded through the warning-blind
+  entry, so an editor showed a forward-compat package (a `.gir` authored against a newer schema
+  revision, §5.2's `recovery`/`scanner`/`incremental` sections) as perfectly clean while the
+  same file's `syntact check` printed the warning — the tooling disagreed with the compiler
+  about the same document. `Document::reanalyze` now maps every load warning to an LSP
+  diagnostic at the skipped section's own span, severity 2 (Warning), message shaped like the
+  CLI's (`unknown section \`recovery\` at byte N — skipped (§5.1 forward-compat)`) — errors
+  keep severity 1 (the annotation gate's half of the same sentence stays a refusal, never
+  downgraded). Bench: `document_open_forward_compat` group in `crates/bench/benches/lsp.rs`
+  (the warning-carrying open beside the clean one). Gate: `crates/lsp/tests/warning_squiggles.rs`
+  (the forward-compat section squiggles once at its span, clean documents warn nothing, the
+  typo'd-annotation refusal keeps its error severity).
+
 ### The reuse boundary — §5.4 row 3's `@reuse` end to end
 
 - **descent** + **descent-lower** + **codegen-rust** + **incremental**
