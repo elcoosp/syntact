@@ -52,6 +52,15 @@ fn bench(c: &mut Criterion) {
         b.iter(|| Document::open(std::hint::black_box(text.clone())));
     });
 
+    // The §5.1 forward-compat open: the same analysis plus the
+    // unknown-section warning squiggles (the warning path rides the
+    // same reanalysis — the bench pins that it adds nothing per-diag).
+    let mut forward_compat = text.clone();
+    forward_compat.push_str("\nrecovery {\n    call-chain sync=\"}\"\n}\n");
+    group.bench_function("document_open_forward_compat", |b| {
+        b.iter(|| Document::open(std::hint::black_box(forward_compat.clone())));
+    });
+
     // One incremental edit + full reanalysis (the didChange path).
     let mut document = Document::open(text.clone());
     let start = text.find("call-chain kind=sep").expect("needle") + "call-chain ".len();
