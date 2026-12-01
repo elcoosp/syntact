@@ -158,6 +158,61 @@ pub mod kinds {
     pub const TRY: u16 = 109;
     /// `do stmt while (cond)`.
     pub const DO_WHILE: u16 = 110;
+
+    /// The grammar's node-kind names in query spelling (lowercase
+    /// kebab), in id order — the canonical name↔id table the
+    /// registry's kind-name facet serves (§7.8's kind validation,
+    /// §9.3's query matcher; the `kinds` module's node space, the
+    /// established resolver name space — ids strictly ascending).
+    pub const KIND_NAMES: &[(&str, u16)] = &[
+        ("import", IMPORT),
+        ("export", EXPORT),
+        ("alias", ALIAS),
+        ("interface", INTERFACE),
+        ("type-alias", TYPE_ALIAS),
+        ("class", CLASS),
+        ("enum", ENUM),
+        ("function", FUNCTION),
+        ("params", PARAMS),
+        ("block", BLOCK),
+        ("field", FIELD),
+        ("method", METHOD),
+        ("if", IF),
+        ("else", ELSE),
+        ("while", WHILE),
+        ("for", FOR),
+        ("return", RETURN),
+        ("break", BREAK),
+        ("continue", CONTINUE),
+        ("throw", THROW),
+        ("var-decl", VAR_DECL),
+        ("expr-stmt", EXPR_STMT),
+        ("assign", ASSIGN),
+        ("binop", BINOP),
+        ("unary", UNARY),
+        ("conditional", CONDITIONAL),
+        ("call", CALL),
+        ("attribute", ATTRIBUTE),
+        ("index", INDEX),
+        ("arrow", ARROW),
+        ("template", TEMPLATE),
+        ("array", ARRAY),
+        ("object", OBJECT),
+        ("pair", PAIR),
+        ("type-ref", TYPE_REF),
+        ("type-union", TYPE_UNION),
+        ("type-array", TYPE_ARRAY),
+        ("type-tuple", TYPE_TUPLE),
+        ("type-group", TYPE_GROUP),
+        ("member", MEMBER),
+        ("type-param", TYPE_PARAM),
+        ("type-fn", TYPE_FN),
+        ("switch", SWITCH),
+        ("case-label", CASE_LABEL),
+        ("yield", YIELD),
+        ("try", TRY),
+        ("do-while", DO_WHILE),
+    ];
 }
 
 /// Token kinds — dense continuation of [`kinds`].
