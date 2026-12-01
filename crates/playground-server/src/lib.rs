@@ -92,7 +92,8 @@ pub fn route(registry: &Registry, max_body: usize, req: &Request) -> Response {
             content_type: JSON_CONTENT_TYPE,
             body: packs_json_body(&registry.names()),
         },
-        (Method::Post, "/packs") | (Method::Get, "/parse" | "/query" | "/bench" | "/permalink") => {
+        (Method::Post, "/packs")
+        | (Method::Get, "/parse" | "/query" | "/bench" | "/lex" | "/trace" | "/permalink") => {
             Response {
                 status: 405,
                 content_type: JSON_CONTENT_TYPE,
@@ -110,6 +111,19 @@ pub fn route(registry: &Registry, max_body: usize, req: &Request) -> Response {
         // (the §10.1 rows the registry seam can measure honestly) and
         // reports the medians plus the losslessness gate.
         (Method::Post, "/bench") => route_bench(registry, max_body, req),
+        // Roadmap §9.3's lexer-mode-stack pane: the endpoint that feeds
+        // it. The pack's lex-mode facet runs its own lexgen mode lexer
+        // (issue 022) over the pasted source and the response is the
+        // deterministic `(mode, depth)` timeline the pane renders;
+        // packs without a mode model refuse by name.
+        (Method::Post, "/lex") => route_lex(registry, max_body, req),
+        // Roadmap §9.3's parse-state trace overlay: the endpoint that
+        // feeds it. The pack's registered shadow automaton (§7.4's
+        // parse states) drives the table machine over the source's
+        // token feed and the response is the deterministic positional
+        // decision trace; packs without a registered automaton refuse
+        // by name.
+        (Method::Post, "/trace") => route_trace(registry, max_body, req),
         // Roadmap §9.3's "shareable permalinks": the state (pack +
         // source) encoded into the path itself — no storage, no query
         // strings. Mint (POST), restore (GET /permalink/<segment>), and
@@ -414,6 +428,124 @@ fn route_bench(registry: &Registry, max_body: usize, req: &Request) -> Response 
             tree_ns_per_node,
             lossless,
         }),
+    }
+}
+
+/// Route a `/lex` request: the shared guards (413/400/404), then the
+/// pack's lex-mode facet — the §9.3 "lexer mode stack" pane's data. A
+/// pack without a mode model is a named refusal (the facet is opt-in;
+/// an empty stack must never render as if it were data), mirroring the
+/// query route's refusal discipline.
+fn route_lex(registry: &Registry, max_body: usize, req: &Request) -> Response {
+    if req.body.len() > max_body {
+        return Response {
+            status: 413,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"request body too large\"}".to_owned(),
+        };
+    }
+    let Ok(body) = std::str::from_utf8(&req.body) else {
+        return Response {
+            status: 400,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"malformed request body\"}".to_owned(),
+        };
+    };
+    let Ok((pack, source)) = wire::extract_pack_source(body) else {
+        return Response {
+            status: 400,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"malformed request body\"}".to_owned(),
+        };
+    };
+    let Some(entry) = registry.get(&pack) else {
+        let quoted = wire::json_str(&pack);
+        return Response {
+            status: 404,
+            content_type: JSON_CONTENT_TYPE,
+            body: format!(
+                "{{\"error\":\"unknown pack: {}\"}}",
+                &quoted[1..quoted.len() - 1]
+            ),
+        };
+    };
+    let Some(facet) = entry.lex_modes else {
+        return named_refusal(
+            400,
+            &format!(
+                "pack \"{}\" carries no lex-mode facet — the lexer-mode-stack pane is opt-in per pack",
+                entry.name
+            ),
+        );
+    };
+    let rows = (facet.spans)(&source);
+    Response {
+        status: 200,
+        content_type: JSON_CONTENT_TYPE,
+        body: wire::render_lex(&pack, facet.names, &rows),
+    }
+}
+
+/// Route a `/trace` request: the shared guards (413/400/404), then the
+/// pack's shadow-automaton facet — the §9.3 "parse-state trace overlay"
+/// pane's data. A pack without a registered automaton is a named
+/// refusal (nine of the ten packs today; the facet is opt-in), the
+/// never-silently-skip discipline.
+fn route_trace(registry: &Registry, max_body: usize, req: &Request) -> Response {
+    if req.body.len() > max_body {
+        return Response {
+            status: 413,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"request body too large\"}".to_owned(),
+        };
+    }
+    let Ok(body) = std::str::from_utf8(&req.body) else {
+        return Response {
+            status: 400,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"malformed request body\"}".to_owned(),
+        };
+    };
+    let Ok((pack, source)) = wire::extract_pack_source(body) else {
+        return Response {
+            status: 400,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"malformed request body\"}".to_owned(),
+        };
+    };
+    let Some(entry) = registry.get(&pack) else {
+        let quoted = wire::json_str(&pack);
+        return Response {
+            status: 404,
+            content_type: JSON_CONTENT_TYPE,
+            body: format!(
+                "{{\"error\":\"unknown pack: {}\"}}",
+                &quoted[1..quoted.len() - 1]
+            ),
+        };
+    };
+    let Some(facet) = entry.automaton else {
+        return named_refusal(
+            400,
+            &format!(
+                "pack \"{}\" carries no parse-state trace facet — the overlay is opt-in per pack",
+                entry.name
+            ),
+        );
+    };
+    let (accepted, rows, rejection) = (facet.trace)(&source);
+    Response {
+        status: 200,
+        content_type: JSON_CONTENT_TYPE,
+        body: wire::render_trace(
+            &pack,
+            facet.token_names,
+            accepted,
+            &rows,
+            rejection
+                .as_ref()
+                .map(|(offset, state, expected)| (*offset, *state, expected.as_slice())),
+        ),
     }
 }
 
