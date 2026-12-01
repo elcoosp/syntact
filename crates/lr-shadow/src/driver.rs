@@ -83,6 +83,49 @@ pub struct StateVisits {
     recording: bool,
 }
 
+/// The positional decision trace recorded by [`parse_timeline`] (the
+/// §9.3 "parse-state trace overlay" seam): one row per machine
+/// decision, `(state id, feed cursor)` in decision order — the state
+/// the machine sat in and the feed index of the lookahead it consulted
+/// (`tokens.len()` when the decision rode the pseudo-EOF). Deterministic
+/// like the machine itself: the same `(automaton, tokens)` pair always
+/// yields the same rows.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StateTimeline {
+    steps: Vec<(u32, usize)>,
+}
+
+impl StateTimeline {
+    /// An empty recorder.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The recorded `(state, cursor)` rows, in decision order.
+    #[must_use]
+    pub fn steps(&self) -> &[(u32, usize)] {
+        &self.steps
+    }
+
+    /// The number of recorded decisions.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// Whether no decision was recorded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    /// One more decision at `(state, cursor)`.
+    fn record(&mut self, state: StateId, cursor: usize) {
+        self.steps.push((state.0, cursor));
+    }
+}
+
 impl StateVisits {
     /// A recording recorder (the corpus-profile mode).
     #[must_use]
@@ -130,6 +173,27 @@ impl Default for StateVisits {
     }
 }
 
+/// Run the table-driven LR(1) machine with the positional decision
+/// trace: the outcome is exactly [`parse`]'s, and every decision the
+/// machine makes lands in `timeline` as a `(state, feed cursor)` row —
+/// the recorder is the call's second output channel, so the outcome may
+/// be dropped when only the trace matters. Deterministic and total like
+/// [`parse`] — the same `(automaton, tokens)` pair always yields the
+/// same outcome and the same rows (the §9.3 parse-state trace overlay's
+/// data source).
+pub fn parse_timeline(
+    automaton: &Automaton,
+    tokens: &[Look],
+    timeline: &mut StateTimeline,
+) -> ParseOutcome {
+    run(
+        automaton,
+        tokens,
+        &mut StateVisits::disabled(),
+        Some(timeline),
+    )
+}
+
 /// Run the table-driven LR(1) machine with per-state decision
 /// recording: the outcome is exactly [`parse`]'s, and every decision
 /// the machine makes per visited state lands in `visits` — the
@@ -142,7 +206,7 @@ pub fn parse_traced(
     tokens: &[Look],
     visits: &mut StateVisits,
 ) -> ParseOutcome {
-    run(automaton, tokens, visits)
+    run(automaton, tokens, visits, None)
 }
 
 /// Run the table-driven LR(1) machine over `tokens` (a scanner feed
@@ -158,12 +222,17 @@ pub fn parse_traced(
 /// posture (§7.5) applied to the runtime.
 #[must_use]
 pub fn parse(automaton: &Automaton, tokens: &[Look]) -> ParseOutcome {
-    run(automaton, tokens, &mut StateVisits::disabled())
+    run(automaton, tokens, &mut StateVisits::disabled(), None)
 }
 
-/// The shared machine loop: [`parse`] and [`parse_traced`] differ only
-/// in the recorder they pass.
-fn run(automaton: &Automaton, tokens: &[Look], visits: &mut StateVisits) -> ParseOutcome {
+/// The shared machine loop: [`parse`], [`parse_traced`], and
+/// [`parse_timeline`] differ only in the recorders they pass.
+fn run(
+    automaton: &Automaton,
+    tokens: &[Look],
+    visits: &mut StateVisits,
+    mut timeline: Option<&mut StateTimeline>,
+) -> ParseOutcome {
     let feed_len = u64::try_from(tokens.len()).unwrap_or(u64::MAX);
     let states = u64::try_from(automaton.states.len()).unwrap_or(u64::MAX);
     let productions = u64::try_from(automaton.lowered.productions.len()).unwrap_or(u64::MAX);
@@ -199,8 +268,12 @@ fn run(automaton: &Automaton, tokens: &[Look], visits: &mut StateVisits) -> Pars
         let look = tokens.get(cursor).copied().unwrap_or(Look::EOF);
         // One decision per iteration: the machine sat in `state` and
         // consults its action table for the current lookahead (the
-        // recorder keeps the §6.2 conflict-density seam measurable).
+        // recorders keep the §6.2 conflict-density seam measurable and
+        // the §9.3 trace overlay positionable).
         visits.record(state);
+        if let Some(timeline) = timeline.as_deref_mut() {
+            timeline.record(state, cursor);
+        }
         let Some(action) = automaton.action(state, look).copied() else {
             return rejected(automaton, state, cursor, shifts, reduces);
         };
@@ -259,7 +332,7 @@ mod tests {
     use gir_ir::{Grammar, GrammarBuilder, RuleId, TokenId};
 
     use crate::automaton::{Action, Automaton, State, StateId};
-    use crate::driver::parse;
+    use crate::driver::{StateTimeline, parse, parse_timeline};
     use crate::lower::{Look, Lowered, NontermId, ProdKind, Production};
 
     /// A one-rule grammar with tokens `a`/`b` (`kind=lit`), plus a start
@@ -421,5 +494,72 @@ mod tests {
         let outcome = parse(&automaton, &[Look(0)]);
         assert!(!outcome.accepted, "the cycle is rejected, never spun on");
         assert!(outcome.error.is_some());
+    }
+
+    #[test]
+    fn the_timeline_records_every_decision_in_order() {
+        // s → a c: the machine decides in the start state over `a`,
+        // shifts, decides in the post-`a` state over `c`, shifts, then
+        // runs the ε-reduce/goto cycle at the pseudo-EOF — every loop
+        // iteration is one decision row, with the cursor naming the
+        // lookahead consulted (here the pseudo-EOF at feed end).
+        let (grammar, a, c) = tiny_grammar(|b, a, c, s| {
+            b.set_body(
+                s,
+                GrammarBuilder::seq(vec![
+                    GrammarBuilder::token_ref(a),
+                    GrammarBuilder::token_ref(c),
+                ]),
+            );
+        });
+        let automaton = Automaton::build(&grammar);
+        let mut timeline = StateTimeline::new();
+        let outcome = parse_timeline(&automaton, &[Look::token(a), Look::token(c)], &mut timeline);
+        assert!(outcome.accepted);
+        assert_eq!(timeline.steps(), &[(0, 0), (1, 1), (3, 2), (2, 2)]);
+        assert_eq!(timeline.len(), 4);
+        assert!(!timeline.is_empty());
+    }
+
+    #[test]
+    fn the_timeline_is_deterministic_and_isolated_per_run() {
+        let (grammar, a, _c) = tiny_grammar(|b, a, _c, s| {
+            b.set_body(s, GrammarBuilder::token_ref(a));
+        });
+        let automaton = Automaton::build(&grammar);
+        let feed = [Look::token(a)];
+        let mut first = StateTimeline::new();
+        let mut second = StateTimeline::new();
+        let _ = parse_timeline(&automaton, &feed, &mut first);
+        let _ = parse_timeline(&automaton, &feed, &mut second);
+        assert_eq!(first.steps(), second.steps(), "same input → same rows");
+        // A fresh recorder starts empty — no cross-run accumulation
+        // (the corpus-profile counts accumulate; the positional trace
+        // is per-run).
+        let mut fresh = StateTimeline::new();
+        assert!(fresh.is_empty());
+        let _ = parse_timeline(&automaton, &feed, &mut fresh);
+        assert_eq!(fresh.steps(), first.steps());
+    }
+
+    #[test]
+    fn a_rejection_includes_the_stopping_decision() {
+        // The decision a rejection stops at is recorded like any other
+        // (the pane overlays the stopping state over the offending
+        // token).
+        let (grammar, a, _c) = tiny_grammar(|b, a, _c, s| {
+            b.set_body(s, GrammarBuilder::token_ref(a));
+        });
+        let automaton = Automaton::build(&grammar);
+        let mut timeline = StateTimeline::new();
+        // `a a` — the second `a` has no action in the post-`a` state.
+        let outcome = parse_timeline(&automaton, &[Look::token(a), Look::token(a)], &mut timeline);
+        assert!(!outcome.accepted);
+        assert_eq!(outcome.error.expect("rejects").at, 1);
+        // The start-state decision over the first `a`, then the
+        // post-shift decision over the offending one — the rejection's
+        // own decision included.
+        assert_eq!(timeline.steps(), &[(0, 0), (1, 1)]);
+        assert_eq!(timeline.steps().last(), Some(&(1, 1)));
     }
 }
