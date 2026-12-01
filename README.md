@@ -147,6 +147,14 @@ fn main() {
   dhat-pinned allocation budgets and a head-to-head criterion suite.
   Forms the v0 lowering cannot express are named refusals, never
   silent mis-lowerings.
+- **Packages, not just files.** A grammar may be a §5.2 package directory — `manifest.kdl`
+  (metadata, capabilities, opt-level, dialects) beside `grammar.kdl`/`tokens.kdl` and the
+  optional section files — and every grammar command (`check`, `build`, `conflicts`,
+  `test-all`) takes it as-is: the manifest's identity is enforced against the `language`
+  node, its dialects extend the declared set, each file's contribution is recorded, and
+  the package lowers to exactly the IR the equivalent single document produces. The
+  package's `queries/*.scm-q` patterns validate against the grammar at build time (§7.8):
+  a typo'd kind refuses by file and byte, before any parser runs.
 - **Budgets that run with the tests.** Criterion benches and dhat allocation-budget tests live in
   `crates/bench` and execute under `cargo test --workspace`; the workspace forbids `unsafe` code and
   enforces `missing_docs` and pedantic clippy at zero warnings.
@@ -193,8 +201,8 @@ All subcommands run against the real pipeline (`crates/cli/src/lib.rs`); exit co
 
 | Command | What it does |
 |---|---|
-| `syntact check <FILE>` | Validate a `.gir` grammar (KDL to IR) or check a document through the pack its extension selects (`--pack` overrides; stdin defaults to JSON); a grammar also prints the §6.2 determinism score — the load verdict stays the exit code |
-| `syntact build <GRAMMAR.gir> [-o <DIR>]` | Compile the front half: loader, lexer DFA, LR(1) shadow, token-class inference (§6.1 pass 7); prints per-stage stats. With `-o <DIR>`, emit a standalone compiling Rust parser crate (the codegen-rust descent backend) |
+| `syntact check <FILE>` | Validate a `.gir` grammar (KDL to IR) or check a document through the pack its extension selects (`--pack` overrides; stdin defaults to JSON); a grammar may be a §5.2 package directory (`manifest.kdl` + `grammar.kdl` + the optional section files — the manifest identity line prints, the `queries/*.scm-q` patterns validate at build time); a grammar also prints the §6.2 determinism score — the load verdict stays the exit code |
+| `syntact build <GRAMMAR.gir> [-o <DIR>]` | Compile the front half: loader, lexer DFA, LR(1) shadow, token-class inference (§6.1 pass 7); prints per-stage stats. `<GRAMMAR.gir>` may be a §5.2 package directory (see `check`). With `-o <DIR>`, emit a standalone compiling Rust parser crate (the codegen-rust descent backend) |
 | `syntact conflicts <GRAMMAR.gir> [FILES…]` | Determinism report: the §6.2 determinism score over the reachable productions, per-rule backend classification, every LL(1) conflict site, and the §6.2 ambiguity marks — automaton conflicts attributed to rules with their two counter-example derivations and the suggested fix (pratt / factoring / island); `@allow_ambiguous` regions are accepted as GLR island candidates. With corpus documents, the §6.2 ambiguity heatmap rides along: per-rule conflict density over the corpus profile (the table driver's conflict-state decisions per document; unprofiled rows are latent ambiguity) |
 | `syntact conformance <FILES…> [--pack <PACK>]` | Gate `render(parse(x)) == x` over documents through a registered pack (default `json`) |
 | `syntact metrics [--json]` | The §11.3 per-pack conformance snapshot: every registered pack's embedded corpus through the four conformance gates — conformance, losslessness, determinism, and recovery-budget rates, published as `docs/metrics/pack-metrics.md` (regen: `SYNTACT_REGEN_METRICS=1 cargo test -p cli --test pack_metrics`); `--json` for machine-readable output |
