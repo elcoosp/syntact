@@ -96,6 +96,7 @@ fn arith_desc() -> Desc {
             fragile: false,
             margin: None,
             mode_hook: None,
+            reuse: false,
         }],
         exprs: vec![expr],
         start: Pat::Rep(Box::new(Pat::Rule(0))),
