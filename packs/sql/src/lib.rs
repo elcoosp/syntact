@@ -102,6 +102,43 @@ pub mod kinds {
     pub const CREATE_INDEX: u16 = 52;
     /// `CREATE VIEW v AS SELECT …`.
     pub const CREATE_VIEW: u16 = 53;
+
+    /// The grammar's node-kind names in query spelling (lowercase
+    /// kebab), in id order — the canonical name↔id table the
+    /// registry's kind-name facet serves (§7.8's kind validation,
+    /// §9.3's query matcher; the `kinds` module's node space, the
+    /// established resolver name space — ids strictly ascending).
+    pub const KIND_NAMES: &[(&str, u16)] = &[
+        ("statement", STATEMENT),
+        ("cte", CTE),
+        ("select", SELECT),
+        ("select-item", SELECT_ITEM),
+        ("source", SOURCE),
+        ("clause", CLAUSE),
+        ("insert", INSERT),
+        ("update", UPDATE),
+        ("delete", DELETE),
+        ("create-table", CREATE_TABLE),
+        ("column-def", COLUMN_DEF),
+        ("alias", ALIAS),
+        ("case", CASE),
+        ("when", WHEN),
+        ("subquery", SUBQUERY),
+        ("call", CALL),
+        ("binop", BINOP),
+        ("unary", UNARY),
+        ("group", GROUP),
+        ("star", STAR),
+        ("qualified", QUALIFIED),
+        ("in-list", IN_LIST),
+        ("compound", COMPOUND),
+        ("alter", ALTER),
+        ("drop", DROP),
+        ("pragma", PRAGMA),
+        ("txn", TXN),
+        ("create-index", CREATE_INDEX),
+        ("create-view", CREATE_VIEW),
+    ];
 }
 
 /// Token kinds — dense continuation of [`kinds`].
