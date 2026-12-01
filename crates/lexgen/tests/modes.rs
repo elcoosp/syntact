@@ -171,3 +171,106 @@ fn empty_specs_are_rejected() {
     assert!(ModeLexer::new(&[]).is_err());
     assert!(ModeLexer::new(&[ModeSpec { tokens: vec![] }]).is_err());
 }
+
+// ---------------------------------------------------------------------------
+// scan_traced: the mode-stack timeline (`scan` + the §9.3 "lexer mode
+// stack" spans — one engine, two outputs).
+
+use lexgen::ModeTrace;
+
+fn spans_of(trace: &ModeTrace) -> Vec<(u32, u32, u16, usize)> {
+    trace
+        .spans
+        .iter()
+        .map(|span| (span.range.start, span.range.end, span.mode, span.depth))
+        .collect()
+}
+
+#[test]
+fn traced_lexemes_equal_scan_lexemes() {
+    let mut scanned = nested_lexer();
+    let mut traced = nested_lexer();
+    let source = "a OPEN b OPEN b CLOSE CLOSE a";
+    assert_eq!(scanned.scan(source), traced.scan_traced(source).lexemes);
+}
+
+#[test]
+fn timeline_spans_partition_the_source_in_stack_states() {
+    // "a OPEN b OPEN b CLOSE CLOSE a": the token that TRIGGERS a stack
+    // move is matched in the state it leaves (the action applies after
+    // the match), so each action token ends its state's span.
+    let mut lexer = nested_lexer();
+    let source = "a OPEN b OPEN b CLOSE CLOSE a";
+    let trace = lexer.scan_traced(source);
+    let spans = spans_of(&trace);
+    assert_eq!(
+        spans,
+        vec![
+            (0, 6, 0, 1),   // "a OPEN" in base — the push token ends the run
+            (6, 13, 1, 2),  // " b OPEN" in the pushed mode — nested push ends it
+            (13, 21, 1, 3), // " b CLOSE" at depth 3 — the pop ends it
+            (21, 27, 1, 2), // " CLOSE" at depth 2 — the pop returns to base
+            (27, 29, 0, 1), // " a" back in base
+        ]
+    );
+    // Partition: spans are contiguous and cover the whole source.
+    let mut cursor = 0;
+    for (start, end, _, _) in &spans {
+        assert_eq!(*start, cursor, "spans are contiguous");
+        cursor = *end;
+    }
+    assert_eq!(cursor as usize, source.len(), "spans cover [0, len)");
+}
+
+#[test]
+fn nesting_deepens_the_timeline() {
+    // Two pushes: the inner run sits at depth 3, distinct from the
+    // depth-2 run around it.
+    let mut lexer = nested_lexer();
+    let trace = lexer.scan_traced("OPEN b OPEN b CLOSE CLOSE");
+    let spans = spans_of(&trace);
+    assert!(
+        spans
+            .iter()
+            .any(|&(_, _, mode, depth)| mode == 1 && depth == 3),
+        "the innermost run is depth 3: {spans:?}"
+    );
+    assert!(
+        spans
+            .iter()
+            .any(|&(_, _, mode, depth)| mode == 1 && depth == 2),
+        "the outer pushed run is depth 2: {spans:?}"
+    );
+}
+
+#[test]
+fn error_lexemes_extend_the_current_span() {
+    // `b` is mode-1-only: the error chars in base stay inside the base
+    // span (errors never move the stack).
+    let mut lexer = nested_lexer();
+    let trace = lexer.scan_traced("??");
+    assert!(trace.spans.len() == 1, "one base span: {:?}", trace.spans);
+    assert_eq!(trace.spans[0].range, 0..2);
+    assert_eq!((trace.spans[0].mode, trace.spans[0].depth), (0, 1));
+}
+
+#[test]
+fn empty_source_yields_no_spans() {
+    let mut lexer = nested_lexer();
+    let trace = lexer.scan_traced("");
+    assert_eq!(trace.lexemes, Vec::new(), "no lexemes from an empty source");
+    assert_eq!(trace.spans, Vec::new(), "no spans from an empty source");
+}
+
+#[test]
+fn the_same_source_always_traces_to_the_same_timeline() {
+    // The timeline is a value: the same source traces to equal spans
+    // (determinism the pane can pin byte for byte).
+    let mut first = nested_lexer();
+    let mut second = nested_lexer();
+    let a = first.scan_traced("a OPEN b OPEN b CLOSE CLOSE a");
+    let b = second.scan_traced("a OPEN b OPEN b CLOSE CLOSE a");
+    assert_eq!(a.spans, b.spans);
+    assert_eq!(a.spans.len(), 5);
+    assert_eq!(a.spans[2].depth, 3, "the innermost run is depth 3");
+}
