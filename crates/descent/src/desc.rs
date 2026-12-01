@@ -74,6 +74,15 @@ pub struct RuleDesc {
     /// flag (the emitted crate exports the annotated kinds in
     /// `FRAGILE_RULE_KINDS`).
     pub fragile: bool,
+    /// Declared reuse boundary (`reuse="true"`, roadmap §5.4 row 3 /
+    /// §5.3's incremental block "objects/arrays are worth reusing"):
+    /// §6.1 pass 9's reuse-boundary selection — hosts keying
+    /// subtree-reuse bookkeeping on declared boundaries consult the
+    /// flag (the emitted crate exports the annotated kinds in
+    /// `REUSE_RULE_KINDS`). The interpreter ignores it (the selection
+    /// is a host-side reuse concern); the codegen-rust emitter
+    /// consumes it.
+    pub reuse: bool,
     /// Declared lookahead margin (`margin=25`, roadmap §5.4 row 3 /
     /// §5.3's incremental block): how far past a region's own tokens
     /// the rule's parse may peek — the recorded lookahead extent §7.7's
