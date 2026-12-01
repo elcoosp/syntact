@@ -586,18 +586,57 @@ Regenerate with `SYNTACT_REGEN_SNAPSHOT=1 cargo test -p cli \
 - src/lib.rs: pub mod error;
 - src/lib.rs: pub mod loader;
 - src/lib.rs: pub mod lower;
+- src/lib.rs: pub mod package;
 - src/lib.rs: pub mod render;
 - src/lib.rs: pub use doc::{
 - src/lib.rs: pub use error::{ByteSpan, SurfaceError, SurfaceWarning};
 - src/lib.rs: pub use loader::{RESERVED_MARKERS, load};
 - src/lib.rs: pub use lower::{assoc_word, load_grammar, load_grammar_with_warnings};
+- src/lib.rs: pub use package::{
 - src/lib.rs: pub use render::render;
 - src/loader.rs: pub const RESERVED_MARKERS: [&str; 5] = ["opt", "rep", "rep1", "and", "not"];
 - src/loader.rs: pub fn load(text: &str) -> Result<GirDoc, SurfaceError> {
+- src/loader.rs: pub(crate) fn span_of(node: &KdlNode) -> ByteSpan {
+- src/loader.rs: pub(crate) fn positional(node: &KdlNode) -> impl Iterator<Item = &KdlEntry> {
+- src/loader.rs: pub(crate) fn prop<'n>(node: &'n KdlNode, key: &str) -> Option<&'n KdlEntry> {
+- src/loader.rs: pub(crate) fn as_string(entry: &KdlEntry) -> Result<&str, SurfaceError> {
 - src/lower.rs: pub fn to_grammar(&self) -> Result<Grammar, SurfaceError> {
 - src/lower.rs: pub fn load_grammar_with_warnings(
 - src/lower.rs: pub fn load_grammar(text: &str) -> Result<Grammar, SurfaceError> {
 - src/lower.rs: pub fn assoc_word(assoc: Associativity) -> &'static str {
+- src/package.rs: pub enum FileRole {
+- src/package.rs: pub const fn file_name(self) -> &'static str {
+- src/package.rs: pub const fn section_name(self) -> &'static str {
+- src/package.rs: pub enum OptLevel {
+- src/package.rs: pub const fn as_str(self) -> &'static str {
+- src/package.rs: pub struct Manifest {
+- src/package.rs: pub name: String,
+- src/package.rs: pub version: String,
+- src/package.rs: pub opt_level: OptLevel,
+- src/package.rs: pub capabilities: Vec<String>,
+- src/package.rs: pub dialects: Vec<String>,
+- src/package.rs: pub span: ByteSpan,
+- src/package.rs: pub struct LayoutFile {
+- src/package.rs: pub role: FileRole,
+- src/package.rs: pub name: String,
+- src/package.rs: pub sections: Vec<String>,
+- src/package.rs: pub enum PackageWarning {
+- src/package.rs: pub struct PackageDoc {
+- src/package.rs: pub manifest: Manifest,
+- src/package.rs: pub doc: crate::doc::GirDoc,
+- src/package.rs: pub layout: Vec<LayoutFile>,
+- src/package.rs: pub package_warnings: Vec<PackageWarning>,
+- src/package.rs: pub queries: Vec<PackageQuery>,
+- src/package.rs: pub struct PackageQuery {
+- src/package.rs: pub name: String,
+- src/package.rs: pub text: String,
+- src/package.rs: pub fn to_grammar(&self) -> Result<Grammar, SurfaceError> {
+- src/package.rs: pub fn kind_names(&self) -> Vec<(String, u16)> {
+- src/package.rs: pub fn kind_resolver(&self) -> PackageKinds {
+- src/package.rs: pub struct PackageKinds {
+- src/package.rs: pub enum PackageError {
+- src/package.rs: pub fn load_package(dir: &Path) -> Result<PackageDoc, PackageError> {
+- src/package.rs: pub fn load_package_grammar(dir: &Path) -> Result<Grammar, PackageError> {
 - src/render.rs: pub fn render(doc: &GirDoc) -> String {
 
 ## crates/gir-transform
