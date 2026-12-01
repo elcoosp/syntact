@@ -1,13 +1,14 @@
 //! # playground-server — HTTP parse service (issue 038) + web UI (§9.3)
 //!
 //! A std-only parse service: `POST /parse {pack, source}` returns the
-//! tokens and green tree as deterministic JSON, `GET /packs` lists the
-//! registered packs, and `GET /` serves the self-contained playground
-//! page ([`ui`], roadmap §9.3) that drives both JSON routes from a
-//! browser. The router is a **pure function** — every routing,
-//! dispatch, and serialization decision is testable without sockets;
-//! the TCP layer (`serve`) is a thin accept loop with graceful
-//! shutdown and bounded request sizes.
+//! tokens and green tree as deterministic JSON, `POST /bench` measures
+//! the pack's parse over the pasted source (§9.3's bench-button pane),
+//! `GET /packs` lists the registered packs, and `GET /` serves the
+//! self-contained playground page ([`ui`], roadmap §9.3) that drives
+//! the JSON routes from a browser. The router is a **pure function** —
+//! every routing, dispatch, and serialization decision is testable
+//! without sockets; the TCP layer (`serve`) is a thin accept loop with
+//! graceful shutdown and bounded request sizes.
 //!
 //! ```no_run
 //! use std::sync::atomic::AtomicBool;
@@ -91,17 +92,48 @@ pub fn route(registry: &Registry, max_body: usize, req: &Request) -> Response {
             content_type: JSON_CONTENT_TYPE,
             body: packs_json_body(&registry.names()),
         },
-        (Method::Post, "/packs") | (Method::Get, "/parse" | "/query") => Response {
-            status: 405,
-            content_type: JSON_CONTENT_TYPE,
-            body: "{\"error\":\"method not allowed\"}".to_owned(),
-        },
+        (Method::Post, "/packs") | (Method::Get, "/parse" | "/query" | "/bench" | "/permalink") => {
+            Response {
+                status: 405,
+                content_type: JSON_CONTENT_TYPE,
+                body: "{\"error\":\"method not allowed\"}".to_owned(),
+            }
+        }
         (Method::Post, "/parse") => route_parse(registry, max_body, req),
         // Roadmap §9.3's query-matcher pane: the endpoint that feeds it.
         // Compiles the query text against the pack's own kind space
         // (§7.8's build-time validation) and runs the §7.8 pull cursor
         // over the pack's event stream.
         (Method::Post, "/query") => route_query(registry, max_body, req),
+        // Roadmap §9.3's bench-button pane: the endpoint that feeds it.
+        // Measures the pack's own reference parse over the pasted source
+        // (the §10.1 rows the registry seam can measure honestly) and
+        // reports the medians plus the losslessness gate.
+        (Method::Post, "/bench") => route_bench(registry, max_body, req),
+        // Roadmap §9.3's "shareable permalinks": the state (pack +
+        // source) encoded into the path itself — no storage, no query
+        // strings. Mint (POST), restore (GET /permalink/<segment>), and
+        // the shareable page (GET /p/<segment> — the same self-contained
+        // page, which bootstraps from the path).
+        (Method::Post, "/permalink") => route_permalink_mint(registry, max_body, req),
+        (Method::Get, path) if path.starts_with("/permalink/") => {
+            route_permalink_restore(registry, &path["/permalink/".len()..])
+        }
+        (Method::Get, path) if path.len() > "/p/".len() && path.starts_with("/p/") => Response {
+            status: 200,
+            content_type: HTML_CONTENT_TYPE,
+            body: ui::PAGE.to_owned(),
+        },
+        // The restore and page routes are GET-only; a POST to either is
+        // the method refusal (the same shape the exact-match routes
+        // speak).
+        (Method::Post, path) if path.starts_with("/p/") || path.starts_with("/permalink/") => {
+            Response {
+                status: 405,
+                content_type: JSON_CONTENT_TYPE,
+                body: "{\"error\":\"method not allowed\"}".to_owned(),
+            }
+        }
         _ => Response {
             status: 404,
             content_type: JSON_CONTENT_TYPE,
@@ -242,6 +274,230 @@ fn route_query(registry: &Registry, max_body: usize, req: &Request) -> Response 
     }
 }
 
+/// Timed runs per `/bench` median (the measurement's own metadata, on
+/// the wire so the pane can say what it read). 64 medians a sub-100 ms
+/// request even at the body cap: the medians stay stable on a quiet
+/// host without the request outliving a browser's patience.
+pub const BENCH_ITERS: u32 = 64;
+
+/// The synthetic document root kind for the tree-build timing row —
+/// the packs' event streams have no implicit root (`finish()` requires
+/// exactly one), so the timed build wraps them in one node, numbered in
+/// the packs' own implicit-root slot below the runtime-core sentinels
+/// (collision-free; the kind value does not affect the build's cost).
+const BENCH_SYNTHETIC_ROOT: u16 = u16::MAX - 3;
+
+/// Route a `/bench` request: the same guards the other JSON routes
+/// speak (413/400/404), then the measurement over the pack's own entry
+/// points — one untimed parse for the document facts (recovery verdict,
+/// token/node counts, the §3.3 losslessness gate), the median full-parse
+/// cost per byte, and the median events→green tree-build cost per node
+/// (the two §10.1 rows the pack-registry seam can measure honestly; the
+/// budget *verdicts* stay with `syntact bench`, §9.1 row 4 — the pane
+/// reports measurements, not pass/fail gates).
+fn route_bench(registry: &Registry, max_body: usize, req: &Request) -> Response {
+    if req.body.len() > max_body {
+        return Response {
+            status: 413,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"request body too large\"}".to_owned(),
+        };
+    }
+    let Ok(body) = std::str::from_utf8(&req.body) else {
+        return Response {
+            status: 400,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"malformed request body\"}".to_owned(),
+        };
+    };
+    let Ok((pack, source)) = wire::extract_pack_source(body) else {
+        return Response {
+            status: 400,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"malformed request body\"}".to_owned(),
+        };
+    };
+    let Some(entry) = registry.get(&pack) else {
+        let quoted = wire::json_str(&pack);
+        return Response {
+            status: 404,
+            content_type: JSON_CONTENT_TYPE,
+            body: format!(
+                "{{\"error\":\"unknown pack: {}\"}}",
+                &quoted[1..quoted.len() - 1]
+            ),
+        };
+    };
+    // One untimed parse for the document facts and the losslessness
+    // gate (§3.3: a bench on a non-lossless parse is a failure — the
+    // gate rides every report, so the pane can mark it).
+    let tree = (entry.parse)(&source);
+    let Ok(root) = tree else {
+        // The `Err` side is structural (recovery keeps content parses
+        // lossless): a defect, named — never a silently wrong report.
+        return named_refusal(
+            500,
+            "pack parse defect: the reference parse failed structurally",
+        );
+    };
+    let input = runtime_core::input::Source::from_str_unchecked(&source);
+    let lossless = root.render(&input) == source;
+    let bytes = source.len();
+    let tokens = root.token_ranges().len();
+    let nodes = root.node_count();
+
+    // Full-parse median: the tree is dropped each run; black_box keeps
+    // the allocation observable (the CLI bench report's timing shape).
+    let start_runs = |runs: &mut Vec<u128>| {
+        for _ in 0..BENCH_ITERS {
+            let start = std::time::Instant::now();
+            if let Ok(tree) = (entry.parse)(&source) {
+                std::hint::black_box(&tree);
+            }
+            runs.push(start.elapsed().as_nanos());
+        }
+    };
+    let parse_ns_per_byte = {
+        let mut runs = Vec::with_capacity(BENCH_ITERS as usize);
+        start_runs(&mut runs);
+        runs.sort_unstable();
+        runs[runs.len() / 2] as f64 / (bytes.max(1) as f64)
+    };
+
+    // Tree-build median: precompute the stream outside the timed region
+    // (the row measures the BUILD, not the pack's event construction),
+    // then time `process → drive_sink → finish` per green node.
+    let (events, token_ranges, _) = (entry.parse_events)(&source);
+    let mut wrapped = Vec::with_capacity(events.len() + 2);
+    wrapped.push(runtime_core::events::Event::Start {
+        kind: BENCH_SYNTHETIC_ROOT,
+        forward_parent: None,
+    });
+    wrapped.extend(events.iter().copied());
+    wrapped.push(runtime_core::events::Event::Finish);
+    let tree_ns_per_node = match runtime_core::events::process(&wrapped) {
+        Ok(output) => {
+            let ranges: Vec<std::ops::Range<u32>> = token_ranges
+                .iter()
+                .map(|(_, range)| range.clone())
+                .collect();
+            let mut runs = Vec::with_capacity(BENCH_ITERS as usize);
+            for _ in 0..BENCH_ITERS {
+                let start = std::time::Instant::now();
+                let cache = std::sync::Arc::new(runtime_core::tree::NodeCache::new());
+                let mut builder = runtime_core::tree::TreeBuilder::with_source(cache, &input);
+                let built = runtime_core::sink::drive_sink(&output, &ranges, &mut builder)
+                    .is_ok()
+                    .then(|| builder.finish().ok());
+                std::hint::black_box(built);
+                runs.push(start.elapsed().as_nanos());
+            }
+            runs.sort_unstable();
+            Some(runs[runs.len() / 2] as f64 / (nodes.max(1) as f64))
+        }
+        // The stream failed structural validation: the parse row stays
+        // honest, the build row reports the defect (null — the pane
+        // shows n/a) instead of a silently wrong number.
+        Err(_) => None,
+    };
+    Response {
+        status: 200,
+        content_type: JSON_CONTENT_TYPE,
+        body: wire::render_bench(&wire::BenchReport {
+            pack: entry.name.to_owned(),
+            ok: !root.has_error,
+            bytes,
+            tokens,
+            nodes,
+            iters: BENCH_ITERS,
+            parse_ns_per_byte,
+            tree_ns_per_node,
+            lossless,
+        }),
+    }
+}
+
+/// Route a `/permalink` mint: the shared guards, then the pack check
+/// (a link to a pack the service cannot parse is broken by
+/// construction) and the deterministic encode.
+fn route_permalink_mint(registry: &Registry, max_body: usize, req: &Request) -> Response {
+    if req.body.len() > max_body {
+        return Response {
+            status: 413,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"request body too large\"}".to_owned(),
+        };
+    }
+    let Ok(body) = std::str::from_utf8(&req.body) else {
+        return Response {
+            status: 400,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"malformed request body\"}".to_owned(),
+        };
+    };
+    let Ok((pack, source)) = wire::extract_pack_source(body) else {
+        return Response {
+            status: 400,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"malformed request body\"}".to_owned(),
+        };
+    };
+    if registry.get(&pack).is_none() {
+        let quoted = wire::json_str(&pack);
+        return Response {
+            status: 404,
+            content_type: JSON_CONTENT_TYPE,
+            body: format!(
+                "{{\"error\":\"unknown pack: {}\"}}",
+                &quoted[1..quoted.len() - 1]
+            ),
+        };
+    }
+    Response {
+        status: 200,
+        content_type: JSON_CONTENT_TYPE,
+        body: wire::render_permalink(&wire::encode_permalink(&pack, &source)),
+    }
+}
+
+/// Route a `/permalink/<segment>` restore: decode the state, name every
+/// decode failure, and refuse a pack the registry does not carry — the
+/// page bootstraps from these bytes, so a broken link reports why
+/// instead of restoring into a silent empty document.
+fn route_permalink_restore(registry: &Registry, segment: &str) -> Response {
+    if segment.is_empty() {
+        return Response {
+            status: 404,
+            content_type: JSON_CONTENT_TYPE,
+            body: "{\"error\":\"not found\"}".to_owned(),
+        };
+    }
+    let (pack, source) = match wire::decode_permalink(segment) {
+        Ok(decoded) => decoded,
+        // The refusal names the cause (invalid base64url, truncated
+        // payload, unsupported version, pack length out of range, not
+        // utf-8) — a broken link reports why, never a best-effort
+        // decode.
+        Err(error) => return named_refusal(400, &error.to_string()),
+    };
+    if registry.get(&pack).is_none() {
+        let quoted = wire::json_str(&pack);
+        return Response {
+            status: 404,
+            content_type: JSON_CONTENT_TYPE,
+            body: format!(
+                "{{\"error\":\"unknown pack: {}\"}}",
+                &quoted[1..quoted.len() - 1]
+            ),
+        };
+    }
+    Response {
+        status: 200,
+        content_type: JSON_CONTENT_TYPE,
+        body: wire::render_link_target(&pack, &source),
+    }
+}
+
 fn named_refusal(status: u16, message: &str) -> Response {
     Response {
         status,
@@ -249,7 +505,6 @@ fn named_refusal(status: u16, message: &str) -> Response {
         body: format!("{{\"error\":{}}}", wire::json_str(message)),
     }
 }
-
 /// The registry facet as a [`query::KindResolver`]: linear scan over
 /// the pack's `kind_names` table (tens of entries — a scan is the
 /// honest cost; no hash machinery for a playground request).
