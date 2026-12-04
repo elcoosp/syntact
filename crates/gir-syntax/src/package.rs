@@ -196,7 +196,7 @@ pub struct LayoutFile {
 }
 
 /// A package-structure finding (the merged document's own
-/// [`SurfaceWarning`]s ride on [`PackageDoc::doc`]).
+/// [`crate::SurfaceWarning`]s ride on [`PackageDoc::doc`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageWarning {
     /// A known section in a file §5.2 does not assign it to (the
@@ -274,7 +274,7 @@ pub struct PackageCorpus {
 
 impl PackageDoc {
     /// Lower the merged document to the canonical IR — the same
-    /// [`GirDoc::to_grammar`] the single-file path exposes.
+    /// [`crate::doc::GirDoc::to_grammar`] the single-file path exposes.
     ///
     /// # Errors
     /// Anything [`crate::load`] reports over the merged document.

@@ -227,7 +227,7 @@ impl ModeLexer {
         self.scan_traced(source).lexemes
     }
 
-    /// [`scan`] plus the mode-stack timeline: every maximal byte run the
+    /// [`Self::scan`] plus the mode-stack timeline: every maximal byte run the
     /// scanner covered in one `(mode, depth)` stack state, in scan order
     /// — the spans partition `[0, len)` (stack transitions land on token
     /// boundaries and error lexemes never move the stack, so every byte

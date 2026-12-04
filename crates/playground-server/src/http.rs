@@ -139,6 +139,11 @@ impl Server {
 
     /// Read one request, route it, write the response, close.
     fn handle(&self, mut stream: TcpStream) {
+        // Accepted sockets inherit the listener's non-blocking mode on
+        // some platforms (macOS/BSD) but not others (Linux). Force
+        // blocking mode so the read below waits for the client's bytes
+        // instead of returning `WouldBlock` on a still-empty buffer.
+        let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let Some(buf) = read_request(&mut stream, self.max_body) else {
             return; // client vanished or sent garbage — drop the connection
@@ -165,21 +170,24 @@ impl Server {
 /// Read from the stream until a complete request is buffered. Bails out
 /// once the header block or the declared body would exceed the bound —
 /// the caller answers 413/400 without buffering forever.
+///
+/// The declared body is always drained (up to the bound) before
+/// returning: closing a socket with unread input makes the OS send a
+/// reset (RST) rather than a clean finish (FIN), which the client sees
+/// as `Connection reset by peer`. Reading the whole body keeps the
+/// close clean for the 413 path too.
 fn read_request(stream: &mut TcpStream, max_body: usize) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_cap = max_body + 16 * 1024;
     loop {
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-            // Headers complete: keep reading until Content-Length is
-            // satisfied (parse_request validates the full length).
-            let ok = parse_request(&buf, max_body);
-            match ok {
-                // Complete, or oversized — either way hand it up; the
-                // router answers 200 or 413.
-                Ok(_) | Err(ReqError::TooLarge) => return Some(buf),
-                // May simply be a short body — read more.
-                Err(ReqError::BadRequest) => {}
+        if let Some(header_end) = find_header_end(&buf) {
+            // Headers complete: read until the declared body is fully
+            // buffered (or the bound is hit) so the close is clean.
+            let declared = declared_body_len(&buf[..header_end]);
+            let needed = (header_end + 4).saturating_add(declared);
+            if buf.len() >= needed || needed > header_cap {
+                return Some(buf);
             }
         }
         if buf.len() > header_cap {
@@ -197,4 +205,17 @@ fn read_request(stream: &mut TcpStream, max_body: usize) -> Option<Vec<u8>> {
             Err(_) => return None,
         }
     }
+}
+
+/// The declared `Content-Length` of a buffered header block (the bytes
+/// before the `\r\n\r\n` boundary), or `0` when absent/unparseable.
+fn declared_body_len(head: &[u8]) -> usize {
+    let Ok(head) = std::str::from_utf8(head) else {
+        return 0;
+    };
+    head.split("\r\n")
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse().ok())
+        .unwrap_or(0)
 }

@@ -10,7 +10,7 @@
 //! `(range, mode, depth)` timeline. It is a *view*, not the parse: the
 //! lossless reference parser ([`crate::reference`]) stays the
 //! conformance surface, and the facet's quoted runs are gated in
-//! [`crate::tests`] to agree with the reference's `QUOTED` token ranges
+//! the crate's tests to agree with the reference's `QUOTED` token ranges
 //! byte for byte (one contract, two engines).
 
 use std::ops::Range;
@@ -100,7 +100,7 @@ pub type ModeSpanRow = (Range<u32>, u16, usize);
 /// error region).
 ///
 /// # Panics
-/// Never for the shipped mode table (see [`lexer`]); the expect fires
+/// Never for the shipped mode table (see the private `lexer`); the expect fires
 /// only if the static spec failed to compile.
 #[must_use]
 pub fn mode_spans(source: &str) -> Vec<ModeSpanRow> {
